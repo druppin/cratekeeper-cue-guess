@@ -25,9 +25,9 @@ from mixxx_harness import db, host
 
 def targets(con, written: set[int]) -> list[dict]:
     """Tracks with no hot cues and a BPM, not written to before."""
-    rows = con.execute("""SELECT l.id, l.bpm FROM library l WHERE l.mixxx_deleted = 0 AND l.bpm > 0
+    rows = con.execute("""SELECT l.id, l.bpm, l.genre FROM library l WHERE l.mixxx_deleted = 0 AND l.bpm > 0
                           AND NOT EXISTS (SELECT 1 FROM cues c WHERE c.track_id = l.id AND c.hotcue >= 0)""")
-    return [{"id": tid, "bpm": bpm, "path": db.track_path(con, tid)} for tid, bpm in rows if tid not in written]
+    return [{"id": tid, "bpm": b.true_bpm(bpm, genre), "path": db.track_path(con, tid)} for tid, bpm, genre in rows if tid not in written]
 
 
 def analyze(track: dict) -> dict:
@@ -50,7 +50,7 @@ def in_review_without_markers(con, guesses: dict) -> list[dict]:
     for tid, path in db.crate_members(con, REVIEW_CRATE).items():
         g = guesses.get(str(tid))
         rate, channels = db.audio_format(con, tid)
-        bpm = con.execute("SELECT bpm FROM library WHERE id = ?", (tid,)).fetchone()[0]
+        bpm = b.true_bpm(*con.execute("SELECT bpm, genre FROM library WHERE id = ?", (tid,)).fetchone())
         cues = sorted(pos / (rate * channels) for _, pos in db.hot_cues(con, tid)) if rate and channels else []
         if g and "intro" not in g and g["path"] == path and len(cues) >= 4 and bpm:
             out.append({"id": tid, "bpm": bpm, "path": path, "cues": cues})

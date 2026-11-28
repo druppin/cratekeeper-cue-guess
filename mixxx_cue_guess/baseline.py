@@ -35,6 +35,7 @@ BASS_HZ = 150
 EPS = 1e-10
 RULES = ("top 4", "start + top 3", "2 drops")
 INTRO = 2 * PHRASE  # beats: no drop in the first 16 bars (the first run's earliest drop was ~20 bars in)
+DNB_HALF, DNB_TWO_THIRDS = (80, 95), (105, 125)  # BPM ranges where Mixxx misreads DnB: 67 tracks at 86-88, 17 at 107-117 (2026-11-18)
 ON_BEAT = 0.1  # of a beat: how close a cue must be to count as on the grid (~45 ms at 130 BPM)
 
 
@@ -48,7 +49,7 @@ def marked_tracks(con) -> list[dict]:
         if n < MARKED or tid in guessed:
             continue
         rate, channels = db.audio_format(con, tid)
-        bpm = con.execute("SELECT bpm FROM library WHERE id = ?", (tid,)).fetchone()[0]
+        bpm = true_bpm(*con.execute("SELECT bpm, genre FROM library WHERE id = ?", (tid,)).fetchone())
         # Cue positions count samples across all channels (cratesync findings, spike 1).
         cues = sorted(pos / (rate * channels) for _, pos in db.hot_cues(con, tid)) if rate and channels else []
         out.append({"id": tid, "path": db.track_path(con, tid), "bpm": bpm, "cues": cues})
@@ -67,6 +68,15 @@ def envelopes(path: str) -> tuple[np.ndarray, np.ndarray, float]:
         total.append(power.sum(axis=1))
         bass.append(power[:, 1:cut].sum(axis=1))
     return np.log(np.concatenate(total) + EPS), np.log(np.concatenate(bass) + EPS), info.samplerate / HOP
+
+
+def true_bpm(bpm: float, genre: str | None) -> float:
+    """Mixxx's BPM, or for a DnB track (genre tag has "dnb") that Mixxx read at 1/2 or 2/3 tempo, the real one."""
+    if "dnb" not in (genre or "").lower():
+        return bpm
+    if DNB_HALF[0] <= bpm < DNB_HALF[1]:
+        return bpm * 2
+    return bpm * 1.5 if DNB_TWO_THIRDS[0] <= bpm < DNB_TWO_THIRDS[1] else bpm
 
 
 def beat_frames(bass: np.ndarray, period: float) -> np.ndarray:

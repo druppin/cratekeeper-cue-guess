@@ -88,5 +88,14 @@ class Synthetic(unittest.TestCase):
             baseline.main(["--db", str(self.wav)])
 
 
+class TrueBpm(unittest.TestCase):
+    def test_dnb_misreads_corrected_others_kept(self):
+        self.assertEqual(baseline.true_bpm(87, "dnb, liquid funk"), 174)
+        self.assertEqual(baseline.true_bpm(115, "dnb"), 172.5)
+        self.assertEqual(baseline.true_bpm(174, "dnb"), 174)
+        self.assertEqual(baseline.true_bpm(87, "hip hop"), 87)
+        self.assertEqual(baseline.true_bpm(87, None), 87)
+
+
 if __name__ == "__main__":
     unittest.main()
