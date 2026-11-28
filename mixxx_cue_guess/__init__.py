@@ -4,8 +4,8 @@
    tracks and guesses 4 hot cues for each track with none. It writes them to
    <state_dir>/cue-guess/guesses.json and touches no database.
 2. At each harness launch (Mixxx closed), this mod writes those guesses as hot cues, colored
-   GUESS_COLOR and labelled GUESS_LABEL, and adds each track to REVIEW_CRATE. cratesync doesn't
-   count a track in that crate as marked.
+   GUESS_COLOR and labelled GUESS_LABEL, and adds each track to REVIEW_CRATE, so a
+   track whose cues aren't checked yet is easy to tell apart.
    It also sets the intro end and outro start where those aren't set yet, on tracks in REVIEW_CRATE.
 3. You check the cues in Mixxx, fix any that are wrong, and remove the track from REVIEW_CRATE.
    That is the approval. At the next launch the mod turns that track's guessed cues
@@ -21,7 +21,7 @@ from pathlib import Path
 from mixxx_harness import db
 from mixxx_harness.mods import Owns
 
-REVIEW_CRATE = "Cues: review"  # cratesync's laptop/mixxx MARKED rule names it too
+REVIEW_CRATE = "Cues: review"
 GUESS_COLOR = 0x0044FF  # blue; no hot cue in the library used it (2026-11-14)
 GUESS_LABEL = "guess"
 APPROVED_COLOR = 0xFF8000  # orange: 1797 of the library's 1809 hot cues (2026-11-14)
@@ -56,7 +56,7 @@ def writable(con, guesses: dict, written: set[int]) -> list[tuple[int, list[tupl
         if tid in written or counts.get(tid, 1) or db.track_path(con, tid) != g["path"]:
             continue  # done before, has cues now (or is gone), or the row points at another file
         rate, channels = db.audio_format(con, tid)
-        if rate and channels:  # positions count samples across all channels (cratesync findings, spike 1)
+        if rate and channels:  # positions count samples across all channels (Mixxx 2.5.6)
             out.append((tid, [(s * rate * channels, GUESS_COLOR, GUESS_LABEL) for s in g["seconds"]]))
     return out
 

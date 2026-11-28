@@ -5,6 +5,17 @@ hot cues, based on the hot cues you've already set.
 
 Status: **writes guessed hot cues for you to review** (2026-11-14).
 
+Needs Mixxx 2.5.6 and [mixxx-harness](https://github.com/druppin/mixxx-harness) 0.4.0, on Linux
+(the harness's macOS and Windows support is still being tested). Install it into the same
+environment as the harness:
+
+```
+pip install "mixxx-cue-guess @ git+https://github.com/druppin/mixxx-cue-guess@v0.1.0"
+```
+
+The next `python -m mixxx_harness launch` runs it. The commands below are shown with
+`uv run` from a clone; with pip, drop `uv run`.
+
 ## Guessed cues, and approving them
 
 1. `uv run python -m mixxx_cue_guess.guess` trains the ranker (below) on your marked tracks and
@@ -28,8 +39,8 @@ tracks are guessed, in review, approved and still to analyse; the tracks in Cues
 4. Don't want them? Delete the cues. The mod lists every track it wrote to
    (`cue-guess/written.json`) and never guesses one twice.
 
-cratesync should treat tracks in Cues: review as not marked (add the crate to the bridge's
-ignore list). The mod claims `Owns(crates={"Cues: review"}, new_cues=True)` in mixxx-harness:
+Other tools that count tracks with hot cues should skip tracks in Cues: review: their cues
+are guesses until you approve them. The mod claims `Owns(crates={"Cues: review"}, new_cues=True)` in mixxx-harness:
 it can add hot cues only to tracks with none, and change cue colors and labels, never positions.
 For the harness to run it, install this package in the environment that runs
 `python -m mixxx_harness launch`.
@@ -69,7 +80,7 @@ intro end 50%, outro start 47% from guessed cues; 66% and 63% from your real cue
 and 32% for a fixed rule (8 bars before the first cue, 16 after the last). The mod writes them only where the marker isn't set, only on tracks in
 Cues: review, and never changes one you set (mixxx-harness refuses it).
 
-Mixxx's rows, worked out from the library (not in cratesync's findings): intro type 6, start
+Mixxx's rows, worked out from the library: intro type 6, start
 `position`, end `position + length` (length 0 = no end); outro type 7, `position` -1 with the
 end in `length` when no start is set, else start `position`, end `position + length`.
 **Not checked yet: that Mixxx shows markers written this way.** Look at one track in Mixxx
@@ -115,3 +126,10 @@ It writes nothing and saves no model yet; that comes with writing cues into Mixx
 
 `uv run python -m unittest discover tests` uses a synthetic track and a throwaway database
 (`mixxx_harness.testing.make_db`), never a real library.
+
+## License
+
+Copyright (C) 2026 druppin. Free software under the GNU General Public License as published
+by the Free Software Foundation, either version 2 of the License or (at your option) any
+later version, like mixxx-harness and Mixxx. It comes with no warranty. The full text is in
+`LICENSE`.

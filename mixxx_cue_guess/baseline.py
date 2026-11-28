@@ -28,7 +28,7 @@ import soundfile as sf
 
 from mixxx_harness import db, host
 
-MARKED = 4  # cratesync's rule: a track counts as marked at 4 or more hot cues
+MARKED = 4  # a track counts as marked (cued by you) at 4 or more hot cues
 HOP = 512  # samples per analysis frame
 PHRASE = 32  # beats: 8 bars of 4/4
 BASS_HZ = 150
@@ -50,7 +50,7 @@ def marked_tracks(con) -> list[dict]:
             continue
         rate, channels = db.audio_format(con, tid)
         bpm = true_bpm(*con.execute("SELECT bpm, genre FROM library WHERE id = ?", (tid,)).fetchone())
-        # Cue positions count samples across all channels (cratesync findings, spike 1).
+        # Cue positions count samples across all channels (Mixxx 2.5.6).
         cues = sorted(pos / (rate * channels) for _, pos in db.hot_cues(con, tid)) if rate and channels else []
         out.append({"id": tid, "path": db.track_path(con, tid), "bpm": bpm, "cues": cues})
     return out

@@ -14,7 +14,7 @@ import mixxx_cue_guess as cg
 REFRESH_S = 5
 _HOW = (f"Guessed cues are blue and labelled '{cg.GUESS_LABEL}'. In Mixxx, check each track in "
         f"'{cg.REVIEW_CRATE}', fix any wrong cues, then remove it from the crate: that approves it. "
-        "The next launch turns its cues orange, and cratesync then counts it as marked.")
+        "The next launch turns its cues orange.")
 
 
 class Page(QWidget):

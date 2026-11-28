@@ -2,9 +2,11 @@
 name = "mixxx-cue-guess"
 version = "0.1.0"
 description = "A mixxx-harness mod that guesses where you'd put hot cues, from the ones you've already set"
+license = "GPL-2.0-or-later"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
-    "mixxx-harness",
+    "mixxx-harness @ git+https://github.com/druppin/mixxx-harness@v0.4.0",
     "numpy>=1.26",
     "scikit-learn>=1.9.1",
     "soundfile>=0.12",
@@ -13,11 +15,8 @@ dependencies = [
 [project.entry-points."mixxx_harness.mods"]
 cue-guess = "mixxx_cue_guess:mod"
 
-[tool.uv.sources]
-mixxx-harness = { git = "https://github.com/druppin/mixxx-harness", branch = "main" }
-
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]

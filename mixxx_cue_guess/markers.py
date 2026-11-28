@@ -8,7 +8,7 @@ On marked tracks you set Mixxx's intro end and outro start almost always (418 an
 are those steps from the (guessed) first and last cue, scored by a gradient-boosting model on
 the same per-beat features as the drop ranker.
 
-Mixxx's rows (worked out from the library, 2026-11-14; not in cratesync's findings): intro is
+Mixxx's rows (worked out from the library, 2026-11-14): intro is
 type 6, starting at `position`, ending at `position + length` (length 0: no end set); outro is
 type 7, `position` -1 with the end in `length` when no start is set, else start `position`,
 end `position + length`. Positions count samples across all channels.
