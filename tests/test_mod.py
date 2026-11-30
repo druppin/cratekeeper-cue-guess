@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from mixxx_cue_guess import APPROVED_COLOR, GUESS_COLOR, GUESS_LABEL, REVIEW_CRATE, CueGuess, guess
+from mixxx_cue_guess import APPROVED_COLOR, GUESS_COLOR, GUESS_LABEL, REVIEW_CRATE, CueGuess, guess, markers, training
 from mixxx_harness import db, mods
 from mixxx_harness.testing import make_db
 from test_baseline import BPM, SR, bar, synth
@@ -80,6 +80,7 @@ class Mod(unittest.TestCase):
         self.run_mod()
         st = status(db.connect(self.db), self.state)
         self.assertEqual((st["waiting"], st["in review"], st["review list"][0][0]), (0, 1, 2))
+        self.assertEqual(st["marked"], 1)  # track 1; track 2's guessed cues don't count
         con = db.connect(self.db, write=True)
         db.remove_from_crate(con, REVIEW_CRATE, 2)
         con.commit()
@@ -140,8 +141,8 @@ class Mod(unittest.TestCase):
 
 
 class GuessCommand(unittest.TestCase):
-    def test_guesses_unmarked_tracks_from_marked_ones(self):
-        tmp = Path(tempfile.mkdtemp())
+    def setUp(self):
+        self.tmp = tmp = Path(tempfile.mkdtemp())
         (tmp / "music").mkdir()
         wavs = [tmp / "music" / f"{n}.wav" for n in range(4)]
         synth(wavs[0])
@@ -159,12 +160,17 @@ class GuessCommand(unittest.TestCase):
                         (tid, bar(48) * SR * 2, (bar(64) - bar(48)) * SR * 2))
         con.commit()
         con.close()
-        cfg = mock.Mock(mixxx_db=tmp / "not-this.sqlite")
+        self.dbfile = dbfile
+
+    def run_guess(self, *args):
+        cfg = mock.Mock(mixxx_db=self.tmp / "not-this.sqlite")
         with mock.patch.object(guess.host, "load_config", return_value=cfg), \
-                mock.patch.object(guess, "state_folder", return_value=tmp / "state"), \
+                mock.patch.object(guess, "state_folder", return_value=self.tmp / "state"), \
                 contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(guess.main(["--db", str(dbfile), "-j", "1"]), 0)
-        out = json.loads((tmp / "state" / "guesses.json").read_text())
+            self.assertEqual(guess.main(["--db", str(self.dbfile), "-j", "1", *args]), 0)
+        return json.loads((self.tmp / "state" / "guesses.json").read_text())
+
+    def check(self, out):
         self.assertEqual(list(out), ["4"])
         seconds = out["4"]["seconds"]
         self.assertEqual(len(seconds), 4)
@@ -172,6 +178,30 @@ class GuessCommand(unittest.TestCase):
         self.assertTrue(any(abs(s - bar(16)) < 60 / BPM for s in seconds))
         self.assertLessEqual(out["4"]["intro"], seconds[0] + 60 / BPM)  # at or before the first cue
         self.assertGreater(out["4"]["outro"], seconds[-1])  # after the last
+
+    def test_guesses_unmarked_tracks_from_marked_ones(self):
+        self.check(self.run_guess("--model", "scratch"))
+
+    def shipped(self):
+        """Rows exported from the marked tracks, standing in for the shipped default.npz."""
+        con = guess.db.connect(self.dbfile)
+        prepared = [markers.prepare(t) for t in markers.marked_tracks(con)]
+        con.close()
+        npz = self.tmp / "shipped.npz"
+        training.save(npz, training.rows(prepared))
+        return mock.patch.object(training, "DEFAULT", npz)
+
+    def test_shipped_rows_alone_and_built_on(self):
+        with self.shipped():
+            self.assertEqual(training.load()["tracks"], 3)
+            self.check(self.run_guess("--model", "default"))
+            (self.tmp / "state" / "guesses.json").unlink()
+            self.check(self.run_guess("--model", "build"))
+
+    def test_rows_from_other_features_are_refused(self):
+        with self.shipped(), mock.patch.object(training.ranker, "FEATURES", training.ranker.FEATURES + ("new",)), \
+                self.assertRaises(ValueError):
+            training.load()
 
     def test_refuses_the_live_db(self):
         cfg = mock.Mock(mixxx_db=Path("/tmp/live.sqlite"))

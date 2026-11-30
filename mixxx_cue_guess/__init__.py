@@ -84,20 +84,22 @@ def marker_writes(con, guesses: dict, tracks: set[int]) -> list[tuple[int, str, 
 
 def status(con, folder: Path) -> dict:
     """Where every track stands, for the dashboard page. Reads only."""
+    from mixxx_cue_guess.baseline import MARKED
     guesses = read_json(folder / "guesses.json", {})
     written = set(read_json(folder / "written.json", []))
     counts = db.hot_cue_counts(con)
     review = db.crate_members(con, REVIEW_CRATE)
     bpm = dict(con.execute("SELECT id, bpm FROM library WHERE mixxx_deleted = 0"))
     uncued = [t for t, n in counts.items() if not n and t not in written]
+    guessed = {t for (t,) in con.execute("SELECT DISTINCT track_id FROM cues WHERE hotcue >= 0 AND label = ?", (GUESS_LABEL,))}
     return {
         "waiting": len(writable(con, guesses, written)),
         "in review": len(review),
-        "approved, not recolored yet": len({t for (t,) in con.execute(
-            "SELECT DISTINCT track_id FROM cues WHERE hotcue >= 0 AND label = ?", (GUESS_LABEL,))} - set(review)),
+        "approved, not recolored yet": len(guessed - set(review)),
         "done (left the crate)": len(written - set(review)),
         "to guess": sum(1 for t in uncued if (bpm.get(t) or 0) > 0 and str(t) not in guesses),
         "need analysis in Mixxx first": sum(1 for t in uncued if not (bpm.get(t) or 0) > 0),
+        "marked": sum(1 for t, n in counts.items() if n >= MARKED and t not in guessed),  # as baseline.marked_tracks
         "review list": sorted(review.items()),
     }
 

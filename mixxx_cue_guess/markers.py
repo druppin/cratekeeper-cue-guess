@@ -80,20 +80,25 @@ def pick(model, Xall, beats_s, cues: list[float]) -> dict:
     return out
 
 
+def training_rows(tracks: list[dict], name: str) -> tuple[np.ndarray, np.ndarray]:
+    """("intro" or "outro") feature rows and labels from your real cues and markers."""
+    Xs, ys = [np.zeros((0, len(ranker.FEATURES) + 2))], [np.zeros(0)]
+    for t in tracks:
+        if t[name] is None:
+            continue
+        idx, X = candidates(t["Xall"], t["beats"], t["cues"])[name]
+        Xs.append(X)
+        ys.append(np.abs(t["beats"][idx] - t[name]) <= t["beat"])
+    return np.vstack(Xs), np.concatenate(ys).astype(float)
+
+
+def fit_rows(X: np.ndarray, y: np.ndarray):
+    return ranker.fit(X, y) if 0 < y.sum() < len(y) else None  # nothing to learn: no guess
+
+
 def fit(tracks: list[dict]) -> dict:
     """An intro and an outro model, trained from your real cues and markers (None: no markers to learn from)."""
-    out = {}
-    for name in ("intro", "outro"):
-        Xs, ys = [], []
-        for t in tracks:
-            if t[name] is None:
-                continue
-            idx, X = candidates(t["Xall"], t["beats"], t["cues"])[name]
-            Xs.append(X)
-            ys.append(np.abs(t["beats"][idx] - t[name]) <= t["beat"])
-        y = np.concatenate(ys).astype(float) if ys else np.zeros(0)
-        out[name] = ranker.fit(np.vstack(Xs), y) if 0 < y.sum() < len(y) else None  # nothing to learn: no guess
-    return out
+    return {name: fit_rows(*training_rows(tracks, name)) for name in ("intro", "outro")}
 
 
 def prepare(track: dict) -> dict:

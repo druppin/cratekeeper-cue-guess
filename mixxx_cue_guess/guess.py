@@ -2,10 +2,11 @@
 
     python -m mixxx_cue_guess.guess              # the harness's newest backup
     python -m mixxx_cue_guess.guess --limit 25 -j 3
+    python -m mixxx_cue_guess.guess --model default   # learn from the shipped rows only
 
 Reads a copy of mixxxdb.sqlite and your audio; writes only <state_dir>/cue-guess/guesses.json.
-Trains the ranker and the intro/outro models on every marked track (a few minutes per 400
-tracks), then guesses each track with no hot cues and a BPM that the mod hasn't written to
+Trains the ranker and the intro/outro models (--model, see mixxx_cue_guess.training: the shipped
+rows, plus or instead of your marked tracks, which take a few minutes per 400 to analyse), then guesses each track with no hot cues and a BPM that the mod hasn't written to
 before. Guesses are the ranker's 2 drops, each with a cue 8 bars before it, as hot cues 1-4 in
 time order (your pads always run in time order: 442 of 442 marked tracks, 2026-11-14), plus an
 intro end and an outro start (mixxx_cue_guess.markers). Tracks still in Cues: review from an
@@ -17,9 +18,8 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-import numpy as np
 
-from mixxx_cue_guess import REVIEW_CRATE, baseline as b, markers, ranker, read_json, state_folder, write_json
+from mixxx_cue_guess import REVIEW_CRATE, baseline as b, markers, ranker, read_json, state_folder, training, write_json
 from mixxx_harness import db, host
 
 
@@ -62,6 +62,9 @@ def main(argv=None) -> int:
     ap.add_argument("--db", help="a copy of mixxxdb.sqlite (default: the harness's newest backup)")
     ap.add_argument("--limit", type=int, help="guess at most N tracks this run")
     ap.add_argument("-j", "--jobs", type=int, default=3, help="worker processes (default 3: each holds a track's audio)")
+    ap.add_argument("--model", choices=training.MODES, default="build",
+                    help="what to learn from: default = the shipped rows only; build (the default) = "
+                         "the shipped rows plus your marked tracks; scratch = your marked tracks only")
     args = ap.parse_args(argv)
     cfg = host.load_config()
     path = Path(args.db).expanduser() if args.db else b.newest_backup(cfg)
@@ -72,19 +75,20 @@ def main(argv=None) -> int:
     guesses = read_json(folder / "guesses.json", {})
     con = db.connect(path)
     try:
-        marked = markers.marked_tracks(con)
+        marked = markers.marked_tracks(con) if args.model != "default" else []
         todo = [t for t in targets(con, written) if str(t["id"]) not in guesses][: args.limit]
         redo = in_review_without_markers(con, guesses)
     finally:
         con.close()
-    print(f"Database: {path}\nTraining on {len(marked)} marked tracks, then guessing {len(todo)} tracks"
-          + (f" and the intro/outro of {len(redo)} in review" if redo else ""))
+    shipped = training.load() if args.model != "scratch" else None
+    print(f"Database: {path}\nTraining on " + " and ".join(
+        ([f"the shipped rows ({shipped['tracks']} tracks)"] if shipped else []) + ([f"{len(marked)} marked tracks"] if marked else []))
+        + f", then guessing {len(todo)} tracks" + (f" and the intro/outro of {len(redo)} in review" if redo else ""))
     with ProcessPoolExecutor(args.jobs) as pool:
-        train = [r for r in pool.map(markers.prepare, marked, chunksize=4) if "skip" not in r and len(r["y"])]
-        if not train:
-            sys.exit("No marked track could be analyzed, so there's nothing to learn from")
-        model = ranker.fit(np.vstack([t["X"] for t in train]), np.concatenate([t["y"] for t in train]))
-        marker_models = markers.fit(train)
+        mine = training.rows([r for r in pool.map(markers.prepare, marked, chunksize=4) if "skip" not in r and len(r["y"])])
+        if not mine["tracks"] and not shipped:
+            sys.exit("No marked track could be analyzed, so there's nothing to learn from; try --model default")
+        model, marker_models = training.fit(training.merge(shipped, mine) if shipped else mine)
         results = list(pool.map(analyze, todo + redo, chunksize=2))
 
     skips, redone = Counter(), 0

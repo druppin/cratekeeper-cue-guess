@@ -10,7 +10,7 @@ Needs Mixxx 2.5.6 and [mixxx-harness](https://github.com/druppin/mixxx-harness) 
 environment as the harness:
 
 ```
-pip install "mixxx-cue-guess @ git+https://github.com/druppin/mixxx-cue-guess@v0.1.0"
+pip install "mixxx-cue-guess @ git+https://github.com/druppin/mixxx-cue-guess@v0.2.0"
 ```
 
 The next `python -m mixxx_harness launch` runs it. The commands below are shown with
@@ -18,10 +18,11 @@ The next `python -m mixxx_harness launch` runs it. The commands below are shown 
 
 ## Guessed cues, and approving them
 
-1. `uv run python -m mixxx_cue_guess.guess` trains the ranker (below) on your marked tracks and
-   guesses 4 hot cues for every track with none: 2 drops, each with a cue 8 bars before it,
-   on pads 1-4 in time order. It reads a copy of the database and your audio, and writes only
-   `<harness state_dir>/cue-guess/guesses.json`. Options: `--limit N`, `-j N` (default 3), `--db`.
+1. `uv run python -m mixxx_cue_guess.guess` trains the ranker (below) and guesses 4 hot cues
+   for every track with none: 2 drops, each with a cue 8 bars before it, on pads 1-4 in time
+   order. It reads a copy of the database and your audio, and writes only
+   `<harness state_dir>/cue-guess/guesses.json`. Options: `--model` (see "What it learns from"),
+   `--limit N`, `-j N` (default 3), `--db`.
 2. At the next harness launch (Mixxx closed), the mod writes them into Mixxx: hot cues colored
    **blue** (`0x0044FF`) and labelled `guess`, and the track goes into the crate **Cues: review**.
    A track that has any hot cues is never written to, nor is one whose file changed since the
@@ -32,9 +33,15 @@ The next `python -m mixxx_harness launch` runs it. The commands below are shown 
    review**: that's the approval. At the next launch the mod turns its `guess` cues orange
    (`0xFF8000`, your usual color) and clears the label, so blue on a deck always means "not
    checked yet".
-The harness dashboard (`python -m mixxx_harness dashboard`) has a **cue-guess** tab: how many
-tracks are guessed, in review, approved and still to analyse; the tracks in Cues: review; and a
-**Guess cues** button that runs step 1 (with an optional batch size) and shows its output.
+The harness dashboard (`python -m mixxx_harness dashboard`) has a **cue-guess** tab: a row of
+counts in the order a track moves through (not guessed, written at the next launch, in review,
+turns orange at the next launch, done); a **Guess cues** panel that runs step 1, with what to
+learn from, an optional batch size, a Stop button and the command's output; and the tracks in
+Cues: review.
+
+![The cue-guess dashboard tab: counts per stage, the Guess cues panel and the review list](docs/dashboard.png)
+
+(The tracks shown are made up.)
 
 4. Don't want them? Delete the cues. The mod lists every track it wrote to
    (`cue-guess/written.json`) and never guesses one twice.
@@ -44,6 +51,31 @@ are guesses until you approve them. The mod claims `Owns(crates={"Cues: review"}
 it can add hot cues only to tracks with none, and change cue colors and labels, never positions.
 For the harness to run it, install this package in the environment that runs
 `python -m mixxx_harness launch`.
+
+## What it learns from
+
+The package ships `mixxx_cue_guess/default.npz`: the feature rows and labels the models learn
+from, exported from the author's marked tracks. It holds numbers only: no audio, file paths or
+track names. So a new install can guess before you've set any hot cues. `--model` (or "Learn
+from" in the dashboard) picks:
+
+- `default`: the shipped rows only. Fastest: no marked tracks to analyse.
+- `build` (the default): the shipped rows plus your marked tracks (4+ hot cues), so the
+  guesses lean further toward your style the more tracks you mark.
+- `scratch`: your marked tracks only. Best once you have a few hundred.
+
+The shipped rows teach the author's pattern (a build cue 8 bars before each drop); the guess is
+always 2 drops with a cue 8 bars before each.
+
+Rows rather than a fitted model: a pickled scikit-learn model only loads in the version that
+made it, and loading a pickle runs code. Fitting from rows takes seconds. To share your own:
+
+```
+uv run python -m mixxx_cue_guess.training --out mine.npz   # default --out: the shipped default.npz
+```
+
+A rows file made with a different feature list is refused; export it again after changing
+`ranker.FEATURES`.
 
 ## Baseline check
 
