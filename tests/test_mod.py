@@ -88,6 +88,16 @@ class Mod(unittest.TestCase):
         self.assertEqual((st["in review"], st["approved, not recolored yet"], st["done (left the crate)"]), (0, 1, 1))
         self.assertEqual(st["need analysis in Mixxx first"], 1)  # track 3: no cues, no BPM in the test db
 
+    def test_review_crate_hidden_in_performance_mode_still_counts(self):
+        from mixxx_cue_guess import status
+        self.assertEqual(CueGuess().performance_hide(None), ({REVIEW_CRATE}, set()))
+        self.run_mod()
+        con = db.connect(self.db, write=True)
+        db.remove_from_crate(con, REVIEW_CRATE, 2)  # as if the harness parked the crate
+        con.commit()
+        st = status(con, self.state, [{"name": REVIEW_CRATE, "tracks": [2]}])
+        self.assertEqual((st["in review"], st["approved, not recolored yet"], st["review hidden"]), (1, 0, True))
+
     def markers(self, tid):
         q = "SELECT type, position, length FROM cues WHERE track_id = ? AND type IN (6, 7) ORDER BY type"
         return [tuple(r) for r in db.connect(self.db).execute(q, (tid,))]

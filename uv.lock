@@ -127,7 +127,7 @@ wheels = [
 
 [[package]]
 name = "mixxx-cue-guess"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "mixxx-harness" },
@@ -139,7 +139,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "mixxx-harness", git = "https://github.com/druppin/mixxx-harness?rev=v0.4.0" },
+    { name = "mixxx-harness", git = "https://github.com/druppin/mixxx-harness?rev=v0.7.1" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "scikit-learn", specifier = ">=1.9.1" },
     { name = "soundfile", specifier = ">=0.12" },
@@ -147,8 +147,8 @@ requires-dist = [
 
 [[package]]
 name = "mixxx-harness"
-version = "0.4.0"
-source = { git = "https://github.com/druppin/mixxx-harness?rev=v0.4.0#cc46c7ad5235580fa9cd89d6041061e494646edc" }
+version = "0.7.1"
+source = { git = "https://github.com/druppin/mixxx-harness?rev=v0.7.1#f88e349a8244b522f3a974796974b381f9cc3739" }
 
 [[package]]
 name = "narwhals"

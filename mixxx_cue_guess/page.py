@@ -32,6 +32,15 @@ _HOW = (f"Guessed cues are blue and labelled '{cg.GUESS_LABEL}'. In Mixxx, check
         f"wrong cues, then remove it from '{cg.REVIEW_CRATE}': that approves it. The next launch turns its cues orange.")
 
 
+def _parked():
+    """The harness's parked crates (performance mode), or none on a harness without the modes."""
+    from mixxx_harness import host
+    try:
+        return list(host.hidden(host.load_config())["parked"].values())
+    except Exception:  # no host.hidden (harness before the modes), or an unreadable file: show what the db has
+        return []
+
+
 def _tile(caption: str, tip: str) -> tuple[QFrame, QLabel]:
     frame = QFrame(frameShape=QFrame.Shape.StyledPanel, toolTip=tip)
     value = QLabel("-", alignment=Qt.AlignmentFlag.AlignCenter)
@@ -143,10 +152,10 @@ class Page(QWidget):
             con = db.connect(self._db_path)
             con.execute("PRAGMA busy_timeout = 0")
             try:
-                st = cg.status(con, self._folder)
+                st = cg.status(con, self._folder, _parked())
+                ids = [tid for tid, _ in st["review list"]]
                 names = {tid: f"{a or '?'} - {t or '?'}" for tid, a, t in con.execute(
-                    "SELECT l.id, l.artist, l.title FROM library l JOIN crate_tracks ct ON ct.track_id = l.id "
-                    "JOIN crates c ON c.id = ct.crate_id WHERE c.name = ?", (cg.REVIEW_CRATE,))}
+                    f"SELECT id, artist, title FROM library WHERE id IN ({','.join('?' * len(ids))})", ids)}
             finally:
                 con.close()
         except Exception as e:  # locked or missing database: say so, try again at the next refresh
@@ -163,7 +172,8 @@ class Page(QWidget):
         self.mode_help.setText(MODES[self.mode.currentData()][1].format(shipped=self._shipped, marked=self._marked))
         self._update_button()
         wanted = sorted(names.get(tid, path) for tid, path in st["review list"])
-        self.list_box.setTitle(f"In '{cg.REVIEW_CRATE}' ({len(wanted)})")
+        self.list_box.setTitle(f"In '{cg.REVIEW_CRATE}' ({len(wanted)})"
+                               + (": hidden from Mixxx in performance mode" if st["review hidden"] else ""))
         if wanted != [self.list.item(i).text() for i in range(self.list.count())]:
             self.list.clear()
             self.list.addItems(wanted)

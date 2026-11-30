@@ -82,13 +82,17 @@ def marker_writes(con, guesses: dict, tracks: set[int]) -> list[tuple[int, str, 
     return out
 
 
-def status(con, folder: Path) -> dict:
-    """Where every track stands, for the dashboard page. Reads only."""
+def status(con, folder: Path, parked=()) -> dict:
+    """Where every track stands, for the dashboard page. Reads only. `parked`: the harness's
+    parked crates (host.hidden), where REVIEW_CRATE is while performance mode keeps it out of Mixxx."""
     from mixxx_cue_guess.baseline import MARKED
     guesses = read_json(folder / "guesses.json", {})
     written = set(read_json(folder / "written.json", []))
     counts = db.hot_cue_counts(con)
     review = db.crate_members(con, REVIEW_CRATE)
+    hidden = not review and any(d["name"] == REVIEW_CRATE for d in parked)
+    if hidden:
+        review = {t: db.track_path(con, t) for d in parked if d["name"] == REVIEW_CRATE for t in d["tracks"]}
     bpm = dict(con.execute("SELECT id, bpm FROM library WHERE mixxx_deleted = 0"))
     uncued = [t for t, n in counts.items() if not n and t not in written]
     guessed = {t for (t,) in con.execute("SELECT DISTINCT track_id FROM cues WHERE hotcue >= 0 AND label = ?", (GUESS_LABEL,))}
@@ -101,11 +105,12 @@ def status(con, folder: Path) -> dict:
         "need analysis in Mixxx first": sum(1 for t in uncued if not (bpm.get(t) or 0) > 0),
         "marked": sum(1 for t, n in counts.items() if n >= MARKED and t not in guessed),  # as baseline.marked_tracks
         "review list": sorted(review.items()),
+        "review hidden": hidden,
     }
 
 
 class CueGuess:
-    name, version = "cue-guess", "0.2.0"
+    name, version = "cue-guess", "0.3.0"
     owns = Owns(crates=frozenset({REVIEW_CRATE}), new_cues=True)
 
     def __init__(self, folder: Path | None = None):
@@ -133,6 +138,10 @@ class CueGuess:
                 (ctx.set_intro_end if kind == "intro" else ctx.set_outro_start)(tid, pos)
         if not ctx.dry_run:
             write_json(folder / "written.json", sorted(written | {tid for tid, _ in new}))
+
+    def performance_hide(self, con):
+        """Harness performance mode keeps the review crate out of Mixxx: reviewing is maintenance work."""
+        return {REVIEW_CRATE}, set()
 
     def page(self):
         from mixxx_harness.host import load_config

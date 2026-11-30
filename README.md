@@ -5,12 +5,12 @@ hot cues, based on the hot cues you've already set.
 
 Status: **writes guessed hot cues for you to review** (2026-11-14).
 
-Needs Mixxx 2.5.6 and [mixxx-harness](https://github.com/druppin/mixxx-harness) 0.4.0, on Linux
+Needs Mixxx 2.5.6 and [mixxx-harness](https://github.com/druppin/mixxx-harness) 0.7.1, on Linux
 (the harness's macOS and Windows support is still being tested). Install it into the same
 environment as the harness:
 
 ```
-pip install "mixxx-cue-guess @ git+https://github.com/druppin/mixxx-cue-guess@v0.2.0"
+pip install "mixxx-cue-guess @ git+https://github.com/druppin/mixxx-cue-guess@v0.3.0"
 ```
 
 The next `python -m mixxx_harness launch` runs it. The commands below are shown with
@@ -42,6 +42,10 @@ Cues: review.
 ![The cue-guess dashboard tab: counts per stage, the Guess cues panel and the review list](docs/dashboard.png)
 
 (The tracks shown are made up.)
+
+In the harness's **performance mode** (once a harness release has the modes), Cues: review is
+kept out of Mixxx: reviewing is maintenance work. Switch to maintenance mode to review; the
+dashboard tab still counts the crate's tracks while it's hidden.
 
 4. Don't want them? Delete the cues. The mod lists every track it wrote to
    (`cue-guess/written.json`) and never guesses one twice.
