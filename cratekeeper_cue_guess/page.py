@@ -10,8 +10,8 @@ from PySide6.QtWidgets import (QComboBox, QFormLayout, QFrame, QGridLayout, QGro
 
 from mixxx_harness import db
 
-import mixxx_cue_guess as cg
-from mixxx_cue_guess import training
+import cratekeeper_cue_guess as cg
+from cratekeeper_cue_guess import training
 
 REFRESH_S = 5
 # status key, tile caption, tooltip; left to right, the way a track moves through
@@ -182,7 +182,7 @@ class Page(QWidget):
         if self._proc is not None:
             self._proc.kill()
             return
-        args = ["-m", "mixxx_cue_guess.guess", "-j", "3", "--model", self.mode.currentData()]
+        args = ["-m", "cratekeeper_cue_guess.guess", "-j", "3", "--model", self.mode.currentData()]
         args += ["--limit", str(self.limit.value())] if self.limit.value() else []
         self.output.clear()
         self._proc = QProcess(self)

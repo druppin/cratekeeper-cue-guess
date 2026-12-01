@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from mixxx_cue_guess import APPROVED_COLOR, GUESS_COLOR, GUESS_LABEL, REVIEW_CRATE, CueGuess, guess, markers, training
+from cratekeeper_cue_guess import APPROVED_COLOR, GUESS_COLOR, GUESS_LABEL, REVIEW_CRATE, CueGuess, guess, markers, training
 from mixxx_harness import db, mods
 from mixxx_harness.testing import make_db
 from test_baseline import BPM, SR, bar, synth
@@ -73,7 +73,7 @@ class Mod(unittest.TestCase):
         self.assertEqual(self.cues(2), [])
 
     def test_status_counts_each_stage(self):
-        from mixxx_cue_guess import status
+        from cratekeeper_cue_guess import status
         con = db.connect(self.db)
         st = status(con, self.state)
         self.assertEqual((st["waiting"], st["in review"], st["done (left the crate)"]), (1, 0, 0))  # track 2 only
@@ -89,7 +89,7 @@ class Mod(unittest.TestCase):
         self.assertEqual(st["need analysis in Mixxx first"], 1)  # track 3: no cues, no BPM in the test db
 
     def test_review_crate_hidden_in_performance_mode_still_counts(self):
-        from mixxx_cue_guess import status
+        from cratekeeper_cue_guess import status
         self.assertEqual(CueGuess().performance_hide(None), ({REVIEW_CRATE}, set()))
         self.run_mod()
         con = db.connect(self.db, write=True)
@@ -132,7 +132,7 @@ class Mod(unittest.TestCase):
         self.assertEqual(self.markers(2)[0], (6, 1000, 0))
 
     def test_unapproved_guesses_are_not_training_data(self):
-        from mixxx_cue_guess import baseline
+        from cratekeeper_cue_guess import baseline
         self.run_mod()  # track 2 gets 4 guessed cues
         self.assertEqual([t["id"] for t in baseline.marked_tracks(db.connect(self.db))], [1])
         c = db.connect(self.db, write=True)

@@ -9,7 +9,7 @@ from unittest import mock
 import numpy as np
 import soundfile as sf
 
-from mixxx_cue_guess import baseline
+from cratekeeper_cue_guess import baseline
 from mixxx_harness.testing import make_db
 
 SR, BPM, START = 22050, 128.0, 0.3

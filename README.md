@@ -1,4 +1,4 @@
-# mixxx-cue-guess
+# cratekeeper-cue-guess
 
 A [mixxx-harness](https://github.com/druppin/mixxx-harness) mod that guesses where you'd put
 hot cues, based on the hot cues you've already set.
@@ -10,7 +10,7 @@ Needs Mixxx 2.5.6 and [mixxx-harness](https://github.com/druppin/mixxx-harness) 
 environment as the harness:
 
 ```
-pip install "mixxx-cue-guess @ git+https://github.com/druppin/mixxx-cue-guess@v0.3.0"
+pip install "cratekeeper-cue-guess @ git+https://github.com/druppin/cratekeeper-cue-guess@v0.3.0"
 ```
 
 The next `python -m mixxx_harness launch` runs it. The commands below are shown with
@@ -18,7 +18,7 @@ The next `python -m mixxx_harness launch` runs it. The commands below are shown 
 
 ## Guessed cues, and approving them
 
-1. `uv run python -m mixxx_cue_guess.guess` trains the ranker (below) and guesses 4 hot cues
+1. `uv run python -m cratekeeper_cue_guess.guess` trains the ranker (below) and guesses 4 hot cues
    for every track with none: 2 drops, each with a cue 8 bars before it, on pads 1-4 in time
    order. It reads a copy of the database and your audio, and writes only
    `<harness state_dir>/cue-guess/guesses.json`. Options: `--model` (see "What it learns from"),
@@ -58,7 +58,7 @@ For the harness to run it, install this package in the environment that runs
 
 ## What it learns from
 
-The package ships `mixxx_cue_guess/default.npz`: the feature rows and labels the models learn
+The package ships `cratekeeper_cue_guess/default.npz`: the feature rows and labels the models learn
 from, exported from the author's marked tracks. It holds numbers only: no audio, file paths or
 track names. So a new install can guess before you've set any hot cues. `--model` (or "Learn
 from" in the dashboard) picks:
@@ -75,7 +75,7 @@ Rows rather than a fitted model: a pickled scikit-learn model only loads in the 
 made it, and loading a pickle runs code. Fitting from rows takes seconds. To share your own:
 
 ```
-uv run python -m mixxx_cue_guess.training --out mine.npz   # default --out: the shipped default.npz
+uv run python -m cratekeeper_cue_guess.training --out mine.npz   # default --out: the shipped default.npz
 ```
 
 A rows file made with a different feature list is refused; export it again after changing
@@ -84,8 +84,8 @@ A rows file made with a different feature list is refused; export it again after
 ## Baseline check
 
 ```
-uv run python -m mixxx_cue_guess.baseline           # the harness's newest database backup
-uv run python -m mixxx_cue_guess.baseline --db ~/copy-of-mixxxdb.sqlite -v --limit 20
+uv run python -m cratekeeper_cue_guess.baseline           # the harness's newest database backup
+uv run python -m cratekeeper_cue_guess.baseline --db ~/copy-of-mixxxdb.sqlite -v --limit 20
 ```
 
 It reads a copy of `mixxxdb.sqlite` (it refuses the live one) and your audio files, and
@@ -106,7 +106,7 @@ and counted.
 
 ## Intro and outro
 
-`uv run python -m mixxx_cue_guess.markers` scores it. On marked tracks you set the intro end and
+`uv run python -m cratekeeper_cue_guess.markers` scores it. On marked tracks you set the intro end and
 outro start almost always (418 and 411 of 438, 2026-11-14), on 8-bar steps from your cues: the
 intro end on your first hot cue or 8-24 bars before it, the outro start 8-48 bars after your
 last. So the candidates are those steps from the guessed first and last cue, and a
@@ -125,7 +125,7 @@ after the first launch that writes them.
 ## Trained ranker
 
 ```
-uv run python -m mixxx_cue_guess.ranker             # same --db / --limit / -j options
+uv run python -m cratekeeper_cue_guess.ranker             # same --db / --limit / -j options
 ```
 
 Learns which rises in a track you cue as drops. Candidates are the beats where loudness and

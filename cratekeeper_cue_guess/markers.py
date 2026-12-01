@@ -1,6 +1,6 @@
 """Intro end and outro start: learned from the markers you set, placed relative to the cues.
 
-    python -m mixxx_cue_guess.markers             # cross-validated score on your library
+    python -m cratekeeper_cue_guess.markers             # cross-validated score on your library
 
 On marked tracks you set Mixxx's intro end and outro start almost always (418 and 411 of 438,
 2026-11-14), and on 8-bar steps from your cues: the intro end on your first hot cue or 8, 16 or
@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from mixxx_cue_guess import baseline as b, ranker
+from cratekeeper_cue_guess import baseline as b, ranker
 from mixxx_harness import db, host
 
 INTRO_STEPS = range(0, 7)  # phrases (8 bars) before the first cue

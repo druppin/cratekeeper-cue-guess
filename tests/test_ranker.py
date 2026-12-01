@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from mixxx_cue_guess import baseline, ranker
+from cratekeeper_cue_guess import baseline, ranker
 from test_baseline import BEAT, BPM, bar, synth
 
 

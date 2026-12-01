@@ -1,7 +1,7 @@
 [project]
-name = "mixxx-cue-guess"
+name = "cratekeeper-cue-guess"
 version = "0.3.0"
-description = "A mixxx-harness mod that guesses where you'd put hot cues, from the ones you've already set"
+description = "A Cratekeeper mod that guesses where you'd put hot cues, from the ones you've already set"
 license = "GPL-2.0-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
@@ -13,14 +13,14 @@ dependencies = [
 ]
 
 [project.entry-points."mixxx_harness.mods"]
-cue-guess = "mixxx_cue_guess:mod"
+cue-guess = "cratekeeper_cue_guess:mod"
 
 [build-system]
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["mixxx_cue_guess"]
+packages = ["cratekeeper_cue_guess"]
 
 [tool.setuptools.package-data]
-mixxx_cue_guess = ["default.npz"]
+cratekeeper_cue_guess = ["default.npz"]

@@ -1,7 +1,7 @@
 """Baseline check: how close does a plain rule, with no training, get to the hot cues you set?
 
-    python -m mixxx_cue_guess.baseline              # the harness's newest backup
-    python -m mixxx_cue_guess.baseline --db copy.sqlite -v
+    python -m cratekeeper_cue_guess.baseline              # the harness's newest backup
+    python -m cratekeeper_cue_guess.baseline --db copy.sqlite -v
 
 Reads only: a copy of mixxxdb.sqlite and your audio files. Writes nothing.
 
@@ -42,7 +42,7 @@ ON_BEAT = 0.1  # of a beat: how close a cue must be to count as on the grid (~45
 def marked_tracks(con) -> list[dict]:
     """Marked tracks with their path, BPM and hot cue times in seconds. Tracks with unapproved
     guessed cues don't count: learning from them would teach the model its own guesses."""
-    from mixxx_cue_guess import GUESS_LABEL
+    from cratekeeper_cue_guess import GUESS_LABEL
     guessed = {t for (t,) in con.execute("SELECT DISTINCT track_id FROM cues WHERE hotcue >= 0 AND label = ?", (GUESS_LABEL,))}
     out = []
     for tid, n in db.hot_cue_counts(con).items():

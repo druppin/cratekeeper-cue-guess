@@ -1,7 +1,7 @@
 """Trained ranker: learns which rises in a track you cue as drops, scored on tracks it didn't train on.
 
-    python -m mixxx_cue_guess.ranker              # the harness's newest backup
-    python -m mixxx_cue_guess.ranker --db copy.sqlite
+    python -m cratekeeper_cue_guess.ranker              # the harness's newest backup
+    python -m cratekeeper_cue_guess.ranker --db copy.sqlite
 
 Reads only: a copy of mixxxdb.sqlite and your audio files. Writes nothing.
 
@@ -26,7 +26,7 @@ import numpy as np
 import soundfile as sf
 from sklearn.ensemble import HistGradientBoostingClassifier
 
-from mixxx_cue_guess import baseline as b
+from cratekeeper_cue_guess import baseline as b
 from mixxx_harness import db, host
 
 FOLDS = 5

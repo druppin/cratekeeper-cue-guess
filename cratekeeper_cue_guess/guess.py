@@ -1,15 +1,15 @@
 """Guess 4 hot cues for each track that has none, for the mod to write at the next launch.
 
-    python -m mixxx_cue_guess.guess              # the harness's newest backup
-    python -m mixxx_cue_guess.guess --limit 25 -j 3
-    python -m mixxx_cue_guess.guess --model default   # learn from the shipped rows only
+    python -m cratekeeper_cue_guess.guess              # the harness's newest backup
+    python -m cratekeeper_cue_guess.guess --limit 25 -j 3
+    python -m cratekeeper_cue_guess.guess --model default   # learn from the shipped rows only
 
 Reads a copy of mixxxdb.sqlite and your audio; writes only <state_dir>/cue-guess/guesses.json.
-Trains the ranker and the intro/outro models (--model, see mixxx_cue_guess.training: the shipped
+Trains the ranker and the intro/outro models (--model, see cratekeeper_cue_guess.training: the shipped
 rows, plus or instead of your marked tracks, which take a few minutes per 400 to analyse), then guesses each track with no hot cues and a BPM that the mod hasn't written to
 before. Guesses are the ranker's 2 drops, each with a cue 8 bars before it, as hot cues 1-4 in
 time order (your pads always run in time order: 442 of 442 marked tracks, 2026-11-14), plus an
-intro end and an outro start (mixxx_cue_guess.markers). Tracks still in Cues: review from an
+intro end and an outro start (cratekeeper_cue_guess.markers). Tracks still in Cues: review from an
 earlier run without intro/outro get those guessed from their cues as they are now.
 """
 import argparse
@@ -19,7 +19,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 
-from mixxx_cue_guess import REVIEW_CRATE, baseline as b, markers, ranker, read_json, state_folder, training, write_json
+from cratekeeper_cue_guess import REVIEW_CRATE, baseline as b, markers, ranker, read_json, state_folder, training, write_json
 from mixxx_harness import db, host
 
 

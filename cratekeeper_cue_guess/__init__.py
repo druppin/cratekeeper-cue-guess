@@ -1,6 +1,6 @@
 """The mixxx-harness mod: writes guessed hot cues into Mixxx for you to review.
 
-1. `python -m mixxx_cue_guess.guess` (slow: it reads audio) trains the ranker on your marked
+1. `python -m cratekeeper_cue_guess.guess` (slow: it reads audio) trains the ranker on your marked
    tracks and guesses 4 hot cues for each track with none. It writes them to
    <state_dir>/cue-guess/guesses.json and touches no database.
 2. At each harness launch (Mixxx closed), this mod writes those guesses as hot cues, colored
@@ -64,7 +64,7 @@ def writable(con, guesses: dict, written: set[int]) -> list[tuple[int, list[tupl
 def marker_writes(con, guesses: dict, tracks: set[int]) -> list[tuple[int, str, float]]:
     """(track id, "intro" or "outro", position) for each guessed intro end and outro start the mod
     would write now: on `tracks` only, at the guessed file, and only where that marker isn't set.
-    Layout: mixxx_cue_guess.markers."""
+    Layout: cratekeeper_cue_guess.markers."""
     out = []
     for key, g in guesses.items():
         tid = int(key)
@@ -85,7 +85,7 @@ def marker_writes(con, guesses: dict, tracks: set[int]) -> list[tuple[int, str, 
 def status(con, folder: Path, parked=()) -> dict:
     """Where every track stands, for the dashboard page. Reads only. `parked`: the harness's
     parked crates (host.hidden), where REVIEW_CRATE is while performance mode keeps it out of Mixxx."""
-    from mixxx_cue_guess.baseline import MARKED
+    from cratekeeper_cue_guess.baseline import MARKED
     guesses = read_json(folder / "guesses.json", {})
     written = set(read_json(folder / "written.json", []))
     counts = db.hot_cue_counts(con)
@@ -145,7 +145,7 @@ class CueGuess:
 
     def page(self):
         from mixxx_harness.host import load_config
-        from mixxx_cue_guess.page import Page  # PySide6 only when the dashboard opens
+        from cratekeeper_cue_guess.page import Page  # PySide6 only when the dashboard opens
         return Page(load_config().mixxx_db, self._folder or state_folder())
 
 

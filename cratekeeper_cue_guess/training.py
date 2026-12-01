@@ -1,8 +1,8 @@
 """Training data you can share: the feature rows the models learn from, with no audio, file
 paths or track names in them.
 
-    python -m mixxx_cue_guess.training             # export your marked tracks as the shipped default
-    python -m mixxx_cue_guess.training --out mine.npz
+    python -m cratekeeper_cue_guess.training             # export your marked tracks as the shipped default
+    python -m cratekeeper_cue_guess.training --out mine.npz
 
 The package ships default.npz, made this way from the author's library, so a new install can
 guess before you've marked any tracks. `guess --model` picks what the models learn from:
@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from mixxx_cue_guess import baseline as b, markers, ranker
+from cratekeeper_cue_guess import baseline as b, markers, ranker
 from mixxx_harness import db, host
 
 DEFAULT = Path(__file__).with_name("default.npz")
