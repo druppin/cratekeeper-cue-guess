@@ -10,7 +10,7 @@ import numpy as np
 import soundfile as sf
 
 from cratekeeper_cue_guess import baseline
-from mixxx_harness.testing import make_db
+from cratekeeper.testing import make_db
 
 SR, BPM, START = 22050, 128.0, 0.3
 BEAT = 60 / BPM

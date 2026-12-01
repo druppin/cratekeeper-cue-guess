@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from cratekeeper_cue_guess import baseline as b, ranker
-from mixxx_harness import db, host
+from cratekeeper import db, host
 
 INTRO_STEPS = range(0, 7)  # phrases (8 bars) before the first cue
 OUTRO_STEPS = range(1, 9)  # phrases after the last cue
@@ -123,7 +123,7 @@ def prepare(track: dict) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--db", help="a copy of mixxxdb.sqlite (default: the harness's newest backup)")
+    ap.add_argument("--db", help="a copy of mixxxdb.sqlite (default: Cratekeeper's newest backup)")
     ap.add_argument("--limit", type=int, help="only the first N marked tracks, for a quick run")
     ap.add_argument("-j", "--jobs", type=int, default=3, help="worker processes (default 3)")
     ap.add_argument("--splits", type=int, default=3, help="cross-validation repeats (default 3)")
@@ -131,7 +131,7 @@ def main(argv=None) -> int:
     cfg = host.load_config()
     path = Path(args.db).expanduser() if args.db else b.newest_backup(cfg)
     if path.resolve() == cfg.mixxx_db.resolve():
-        sys.exit("That's Mixxx's live database; pass a copy (the harness's backups are copies)")
+        sys.exit("That's Mixxx's live database; pass a copy (Cratekeeper's backups are copies)")
     con = db.connect(path)
     try:
         tracks = marked_tracks(con)[: args.limit]

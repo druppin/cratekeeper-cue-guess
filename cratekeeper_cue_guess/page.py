@@ -1,6 +1,6 @@
 """The mod's dashboard tab: where guessed cues stand, a Guess cues panel (what the models learn
 from, how many tracks) and the tracks waiting for your review. Reads the database only;
-writing guesses into Mixxx stays with the harness launch (Mixxx closed)."""
+writing guesses into Mixxx stays with Cratekeeper launch (Mixxx closed)."""
 import sys
 
 from PySide6.QtCore import QProcess, Qt, QTimer
@@ -8,7 +8,7 @@ from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import (QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
                                QListWidget, QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
-from mixxx_harness import db
+from cratekeeper import db
 
 import cratekeeper_cue_guess as cg
 from cratekeeper_cue_guess import training
@@ -16,7 +16,7 @@ from cratekeeper_cue_guess import training
 REFRESH_S = 5
 # status key, tile caption, tooltip; left to right, the way a track moves through
 STAGES = (("to guess", "Not guessed yet", "Tracks with no hot cues and a BPM: the Guess cues button guesses these."),
-          ("waiting", "Written at the next launch", "Guessed; the next harness launch (Mixxx closed) writes them as blue cues."),
+          ("waiting", "Written at the next launch", "Guessed; the next Cratekeeper launch (Mixxx closed) writes them as blue cues."),
           ("in review", f"In '{cg.REVIEW_CRATE}'", "Blue guessed cues, waiting for you to check them in Mixxx."),
           ("approved, not recolored yet", "Turn orange at the next launch", "You approved these; the next launch recolors their cues."),
           ("done (left the crate)", "Done", "Guessed, written and approved."))
@@ -33,11 +33,11 @@ _HOW = (f"Guessed cues are blue and labelled '{cg.GUESS_LABEL}'. In Mixxx, check
 
 
 def _parked():
-    """The harness's parked crates (performance mode), or none on a harness without the modes."""
-    from mixxx_harness import host
+    """Cratekeeper's parked crates (performance mode), or none on a Cratekeeper without the modes."""
+    from cratekeeper import host
     try:
         return list(host.hidden(host.load_config())["parked"].values())
-    except Exception:  # no host.hidden (harness before the modes), or an unreadable file: show what the db has
+    except Exception:  # no host.hidden (Cratekeeper before the modes), or an unreadable file: show what the db has
         return []
 
 

@@ -9,8 +9,8 @@ from pathlib import Path
 from unittest import mock
 
 from cratekeeper_cue_guess import APPROVED_COLOR, GUESS_COLOR, GUESS_LABEL, REVIEW_CRATE, CueGuess, guess, markers, training
-from mixxx_harness import db, mods
-from mixxx_harness.testing import make_db
+from cratekeeper import db, mods
+from cratekeeper.testing import make_db
 from test_baseline import BPM, SR, bar, synth
 
 RATE, CH = 48000, 2
@@ -93,7 +93,7 @@ class Mod(unittest.TestCase):
         self.assertEqual(CueGuess().performance_hide(None), ({REVIEW_CRATE}, set()))
         self.run_mod()
         con = db.connect(self.db, write=True)
-        db.remove_from_crate(con, REVIEW_CRATE, 2)  # as if the harness parked the crate
+        db.remove_from_crate(con, REVIEW_CRATE, 2)  # as if Cratekeeper parked the crate
         con.commit()
         st = status(con, self.state, [{"name": REVIEW_CRATE, "tracks": [2]}])
         self.assertEqual((st["in review"], st["approved, not recolored yet"], st["review hidden"]), (1, 0, True))

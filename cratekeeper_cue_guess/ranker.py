@@ -1,6 +1,6 @@
 """Trained ranker: learns which rises in a track you cue as drops, scored on tracks it didn't train on.
 
-    python -m cratekeeper_cue_guess.ranker              # the harness's newest backup
+    python -m cratekeeper_cue_guess.ranker              # Cratekeeper's newest backup
     python -m cratekeeper_cue_guess.ranker --db copy.sqlite
 
 Reads only: a copy of mixxxdb.sqlite and your audio files. Writes nothing.
@@ -27,7 +27,7 @@ import soundfile as sf
 from sklearn.ensemble import HistGradientBoostingClassifier
 
 from cratekeeper_cue_guess import baseline as b
-from mixxx_harness import db, host
+from cratekeeper import db, host
 
 FOLDS = 5
 SPLITS = 5  # cross-validation repeats, each with a different split
@@ -204,14 +204,14 @@ def pick(t: dict, s: np.ndarray) -> list[float]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--db", help="a copy of mixxxdb.sqlite (default: the harness's newest backup)")
+    ap.add_argument("--db", help="a copy of mixxxdb.sqlite (default: Cratekeeper's newest backup)")
     ap.add_argument("--limit", type=int, help="only the first N marked tracks, for a quick run")
     ap.add_argument("-j", "--jobs", type=int, help="worker processes (default: one per CPU)")
     args = ap.parse_args(argv)
     cfg = host.load_config()
     path = Path(args.db).expanduser() if args.db else b.newest_backup(cfg)
     if path.resolve() == cfg.mixxx_db.resolve():
-        sys.exit("That's Mixxx's live database; pass a copy (the harness's backups are copies)")
+        sys.exit("That's Mixxx's live database; pass a copy (Cratekeeper's backups are copies)")
     con = db.connect(path)
     try:
         tracks = b.marked_tracks(con)[: args.limit]

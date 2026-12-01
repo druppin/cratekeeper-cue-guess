@@ -1,9 +1,9 @@
-"""The mixxx-harness mod: writes guessed hot cues into Mixxx for you to review.
+"""The Cratekeeper mod: writes guessed hot cues into Mixxx for you to review.
 
 1. `python -m cratekeeper_cue_guess.guess` (slow: it reads audio) trains the ranker on your marked
    tracks and guesses 4 hot cues for each track with none. It writes them to
    <state_dir>/cue-guess/guesses.json and touches no database.
-2. At each harness launch (Mixxx closed), this mod writes those guesses as hot cues, colored
+2. At each Cratekeeper launch (Mixxx closed), this mod writes those guesses as hot cues, colored
    GUESS_COLOR and labelled GUESS_LABEL, and adds each track to REVIEW_CRATE, so a
    track whose cues aren't checked yet is easy to tell apart.
    It also sets the intro end and outro start where those aren't set yet, on tracks in REVIEW_CRATE.
@@ -18,8 +18,8 @@ import json
 import os
 from pathlib import Path
 
-from mixxx_harness import db
-from mixxx_harness.mods import Owns
+from cratekeeper import db
+from cratekeeper.mods import Owns
 
 REVIEW_CRATE = "Cues: review"
 GUESS_COLOR = 0x0044FF  # blue; no hot cue in the library used it (2026-11-14)
@@ -28,7 +28,7 @@ APPROVED_COLOR = 0xFF8000  # orange: 1797 of the library's 1809 hot cues (2026-1
 
 
 def state_folder() -> Path:
-    from mixxx_harness import host
+    from cratekeeper import host
     return host.load_config().state_dir / "cue-guess"
 
 
@@ -83,7 +83,7 @@ def marker_writes(con, guesses: dict, tracks: set[int]) -> list[tuple[int, str, 
 
 
 def status(con, folder: Path, parked=()) -> dict:
-    """Where every track stands, for the dashboard page. Reads only. `parked`: the harness's
+    """Where every track stands, for the dashboard page. Reads only. `parked`: Cratekeeper's
     parked crates (host.hidden), where REVIEW_CRATE is while performance mode keeps it out of Mixxx."""
     from cratekeeper_cue_guess.baseline import MARKED
     guesses = read_json(folder / "guesses.json", {})
@@ -114,7 +114,7 @@ class CueGuess:
     owns = Owns(crates=frozenset({REVIEW_CRATE}), new_cues=True)
 
     def __init__(self, folder: Path | None = None):
-        self._folder = folder  # tests pass one; otherwise the harness's state folder
+        self._folder = folder  # tests pass one; otherwise Cratekeeper's state folder
 
     def session(self, ctx) -> None:
         folder = self._folder or state_folder()
@@ -140,11 +140,11 @@ class CueGuess:
             write_json(folder / "written.json", sorted(written | {tid for tid, _ in new}))
 
     def performance_hide(self, con):
-        """Harness performance mode keeps the review crate out of Mixxx: reviewing is maintenance work."""
+        """Cratekeeper's performance mode keeps the review crate out of Mixxx: reviewing is maintenance work."""
         return {REVIEW_CRATE}, set()
 
     def page(self):
-        from mixxx_harness.host import load_config
+        from cratekeeper.host import load_config
         from cratekeeper_cue_guess.page import Page  # PySide6 only when the dashboard opens
         return Page(load_config().mixxx_db, self._folder or state_folder())
 

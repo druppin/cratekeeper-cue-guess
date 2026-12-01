@@ -1,6 +1,6 @@
 """Guess 4 hot cues for each track that has none, for the mod to write at the next launch.
 
-    python -m cratekeeper_cue_guess.guess              # the harness's newest backup
+    python -m cratekeeper_cue_guess.guess              # Cratekeeper's newest backup
     python -m cratekeeper_cue_guess.guess --limit 25 -j 3
     python -m cratekeeper_cue_guess.guess --model default   # learn from the shipped rows only
 
@@ -20,7 +20,7 @@ from pathlib import Path
 
 
 from cratekeeper_cue_guess import REVIEW_CRATE, baseline as b, markers, ranker, read_json, state_folder, training, write_json
-from mixxx_harness import db, host
+from cratekeeper import db, host
 
 
 def targets(con, written: set[int]) -> list[dict]:
@@ -59,7 +59,7 @@ def in_review_without_markers(con, guesses: dict) -> list[dict]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--db", help="a copy of mixxxdb.sqlite (default: the harness's newest backup)")
+    ap.add_argument("--db", help="a copy of mixxxdb.sqlite (default: Cratekeeper's newest backup)")
     ap.add_argument("--limit", type=int, help="guess at most N tracks this run")
     ap.add_argument("-j", "--jobs", type=int, default=3, help="worker processes (default 3: each holds a track's audio)")
     ap.add_argument("--model", choices=training.MODES, default="build",
@@ -69,7 +69,7 @@ def main(argv=None) -> int:
     cfg = host.load_config()
     path = Path(args.db).expanduser() if args.db else b.newest_backup(cfg)
     if path.resolve() == cfg.mixxx_db.resolve():
-        sys.exit("That's Mixxx's live database; pass a copy (the harness's backups are copies)")
+        sys.exit("That's Mixxx's live database; pass a copy (Cratekeeper's backups are copies)")
     folder = state_folder()
     written = set(read_json(folder / "written.json", []))
     guesses = read_json(folder / "guesses.json", {})
@@ -113,7 +113,7 @@ def main(argv=None) -> int:
         print(f"Intro/outro guessed for {redone} tracks already in review")
     done = len(todo) - sum(skips.values())
     print(f"Guessed {done}, skipped {sum(skips.values())}" + "".join(f"\n  {n} {why}" for why, n in skips.most_common()))
-    print(f"{len(guesses)} guesses wait in {folder / 'guesses.json'}; the next harness launch writes them into Mixxx")
+    print(f"{len(guesses)} guesses wait in {folder / 'guesses.json'}; the next Cratekeeper launch writes them into Mixxx")
     return 0
 
 

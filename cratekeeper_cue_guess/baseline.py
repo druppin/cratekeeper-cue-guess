@@ -1,6 +1,6 @@
 """Baseline check: how close does a plain rule, with no training, get to the hot cues you set?
 
-    python -m cratekeeper_cue_guess.baseline              # the harness's newest backup
+    python -m cratekeeper_cue_guess.baseline              # Cratekeeper's newest backup
     python -m cratekeeper_cue_guess.baseline --db copy.sqlite -v
 
 Reads only: a copy of mixxxdb.sqlite and your audio files. Writes nothing.
@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from mixxx_harness import db, host
+from cratekeeper import db, host
 
 MARKED = 4  # a track counts as marked (cued by you) at 4 or more hot cues
 HOP = 512  # samples per analysis frame
@@ -200,7 +200,7 @@ def analyze(track: dict) -> dict:
 def newest_backup(cfg) -> Path:
     found = sorted(cfg.backup_dir.glob("mixxxdb-*.sqlite"))
     if not found:
-        sys.exit(f"No backups in {cfg.backup_dir}; launch Mixxx through the harness once, or pass --db")
+        sys.exit(f"No backups in {cfg.backup_dir}; launch Mixxx through Cratekeeper once, or pass --db")
     return found[-1]
 
 
@@ -210,7 +210,7 @@ def pct(n: int, d: int) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--db", help="a copy of mixxxdb.sqlite (default: the harness's newest backup)")
+    ap.add_argument("--db", help="a copy of mixxxdb.sqlite (default: Cratekeeper's newest backup)")
     ap.add_argument("--limit", type=int, help="only the first N marked tracks, for a quick run")
     ap.add_argument("-j", "--jobs", type=int, help="worker processes (default: one per CPU)")
     ap.add_argument("-v", "--verbose", action="store_true", help="one line per track")
@@ -218,7 +218,7 @@ def main(argv=None) -> int:
     cfg = host.load_config()
     path = Path(args.db).expanduser() if args.db else newest_backup(cfg)
     if path.resolve() == cfg.mixxx_db.resolve():
-        sys.exit("That's Mixxx's live database; pass a copy (the harness's backups are copies)")
+        sys.exit("That's Mixxx's live database; pass a copy (Cratekeeper's backups are copies)")
     con = db.connect(path)
     try:
         tracks = marked_tracks(con)[: args.limit]

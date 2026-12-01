@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from cratekeeper_cue_guess import baseline as b, markers, ranker
-from mixxx_harness import db, host
+from cratekeeper import db, host
 
 DEFAULT = Path(__file__).with_name("default.npz")
 MODES = ("default", "build", "scratch")
@@ -62,14 +62,14 @@ def fit(r: dict):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Export your marked tracks' training rows (no audio or names)")
-    ap.add_argument("--db", help="a copy of mixxxdb.sqlite (default: the harness's newest backup)")
+    ap.add_argument("--db", help="a copy of mixxxdb.sqlite (default: Cratekeeper's newest backup)")
     ap.add_argument("--out", default=str(DEFAULT), help=f"where to write (default: the shipped {DEFAULT.name})")
     ap.add_argument("-j", "--jobs", type=int, default=3, help="worker processes (default 3)")
     args = ap.parse_args(argv)
     cfg = host.load_config()
     path = Path(args.db).expanduser() if args.db else b.newest_backup(cfg)
     if path.resolve() == cfg.mixxx_db.resolve():
-        sys.exit("That's Mixxx's live database; pass a copy (the harness's backups are copies)")
+        sys.exit("That's Mixxx's live database; pass a copy (Cratekeeper's backups are copies)")
     con = db.connect(path)
     try:
         tracks = markers.marked_tracks(con)

@@ -1,19 +1,19 @@
 # cratekeeper-cue-guess
 
-A [mixxx-harness](https://github.com/druppin/mixxx-harness) mod that guesses where you'd put
+A [Cratekeeper](https://github.com/druppin/cratekeeper) mod that guesses where you'd put
 hot cues, based on the hot cues you've already set.
 
 Status: **writes guessed hot cues for you to review** (2026-11-14).
 
-Needs Mixxx 2.5.6 and [mixxx-harness](https://github.com/druppin/mixxx-harness) 0.7.1, on Linux
-(the harness's macOS and Windows support is still being tested). Install it into the same
-environment as the harness:
+Needs Mixxx 2.5.6 and [Cratekeeper](https://github.com/druppin/cratekeeper) 0.8.0, on Linux
+(Cratekeeper's macOS and Windows support is still being tested). Install it into the same
+environment as Cratekeeper:
 
 ```
 pip install "cratekeeper-cue-guess @ git+https://github.com/druppin/cratekeeper-cue-guess@v0.3.0"
 ```
 
-The next `python -m mixxx_harness launch` runs it. The commands below are shown with
+The next `python -m cratekeeper launch` runs it. The commands below are shown with
 `uv run` from a clone; with pip, drop `uv run`.
 
 ## Guessed cues, and approving them
@@ -21,9 +21,9 @@ The next `python -m mixxx_harness launch` runs it. The commands below are shown 
 1. `uv run python -m cratekeeper_cue_guess.guess` trains the ranker (below) and guesses 4 hot cues
    for every track with none: 2 drops, each with a cue 8 bars before it, on pads 1-4 in time
    order. It reads a copy of the database and your audio, and writes only
-   `<harness state_dir>/cue-guess/guesses.json`. Options: `--model` (see "What it learns from"),
+   `<Cratekeeper state_dir>/cue-guess/guesses.json`. Options: `--model` (see "What it learns from"),
    `--limit N`, `-j N` (default 3), `--db`.
-2. At the next harness launch (Mixxx closed), the mod writes them into Mixxx: hot cues colored
+2. At the next Cratekeeper launch (Mixxx closed), the mod writes them into Mixxx: hot cues colored
    **blue** (`0x0044FF`) and labelled `guess`, and the track goes into the crate **Cues: review**.
    A track that has any hot cues is never written to, nor is one whose file changed since the
    guess.
@@ -33,7 +33,7 @@ The next `python -m mixxx_harness launch` runs it. The commands below are shown 
    review**: that's the approval. At the next launch the mod turns its `guess` cues orange
    (`0xFF8000`, your usual color) and clears the label, so blue on a deck always means "not
    checked yet".
-The harness dashboard (`python -m mixxx_harness dashboard`) has a **cue-guess** tab: a row of
+The Cratekeeper dashboard (`python -m cratekeeper dashboard`) has a **cue-guess** tab: a row of
 counts in the order a track moves through (not guessed, written at the next launch, in review,
 turns orange at the next launch, done); a **Guess cues** panel that runs step 1, with what to
 learn from, an optional batch size, a Stop button and the command's output; and the tracks in
@@ -43,7 +43,7 @@ Cues: review.
 
 (The tracks shown are made up.)
 
-In the harness's **performance mode** (once a harness release has the modes), Cues: review is
+In Cratekeeper's **performance mode** (0.8.0 on), Cues: review is
 kept out of Mixxx: reviewing is maintenance work. Switch to maintenance mode to review; the
 dashboard tab still counts the crate's tracks while it's hidden.
 
@@ -51,10 +51,10 @@ dashboard tab still counts the crate's tracks while it's hidden.
    (`cue-guess/written.json`) and never guesses one twice.
 
 Other tools that count tracks with hot cues should skip tracks in Cues: review: their cues
-are guesses until you approve them. The mod claims `Owns(crates={"Cues: review"}, new_cues=True)` in mixxx-harness:
+are guesses until you approve them. The mod claims `Owns(crates={"Cues: review"}, new_cues=True)` in Cratekeeper:
 it can add hot cues only to tracks with none, and change cue colors and labels, never positions.
-For the harness to run it, install this package in the environment that runs
-`python -m mixxx_harness launch`.
+For Cratekeeper to run it, install this package in the environment that runs
+`python -m cratekeeper launch`.
 
 ## What it learns from
 
@@ -84,7 +84,7 @@ A rows file made with a different feature list is refused; export it again after
 ## Baseline check
 
 ```
-uv run python -m cratekeeper_cue_guess.baseline           # the harness's newest database backup
+uv run python -m cratekeeper_cue_guess.baseline           # Cratekeeper's newest database backup
 uv run python -m cratekeeper_cue_guess.baseline --db ~/copy-of-mixxxdb.sqlite -v --limit 20
 ```
 
@@ -114,7 +114,7 @@ gradient-boosting model (the drop ranker's per-beat features, plus how many phra
 picks one of each. Scored 3x5-fold by track (about 380 tracks, 2026-11-14), within a beat:
 intro end 50%, outro start 47% from guessed cues; 66% and 63% from your real cues, against 34%
 and 32% for a fixed rule (8 bars before the first cue, 16 after the last). The mod writes them only where the marker isn't set, only on tracks in
-Cues: review, and never changes one you set (mixxx-harness refuses it).
+Cues: review, and never changes one you set (Cratekeeper refuses it).
 
 Mixxx's rows, worked out from the library: intro type 6, start
 `position`, end `position + length` (length 0 = no end); outro type 7, `position` -1 with the
@@ -161,11 +161,11 @@ It writes nothing and saves no model yet; that comes with writing cues into Mixx
 ## Tests
 
 `uv run python -m unittest discover tests` uses a synthetic track and a throwaway database
-(`mixxx_harness.testing.make_db`), never a real library.
+(`cratekeeper.testing.make_db`), never a real library.
 
 ## License
 
 Copyright (C) 2026 druppin. Free software under the GNU General Public License as published
 by the Free Software Foundation, either version 2 of the License or (at your option) any
-later version, like mixxx-harness and Mixxx. It comes with no warranty. The full text is in
+later version, like Cratekeeper and Mixxx. It comes with no warranty. The full text is in
 `LICENSE`.
