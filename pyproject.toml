@@ -12,6 +12,19 @@ dependencies = [
     "soundfile>=0.12",
 ]
 
+[project.optional-dependencies]
+# Beat This (CPJKU, MIT): neural beat/downbeat tracker, an alternative to Mixxx's BPM + bass-onset phase.
+beats = ["beat-this>=1.1.0", "torch>=2", "torchaudio"]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchaudio = { index = "pytorch-cpu" }
+
 [project.entry-points."cratekeeper.mods"]
 cue-guess = "cratekeeper_cue_guess:mod"
 

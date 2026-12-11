@@ -92,7 +92,10 @@ It reads a copy of `mixxxdb.sqlite` (it refuses the live one) and your audio fil
 writes nothing. For each marked track (4+ hot cues) with a BPM in Mixxx:
 
 1. **Beat grid:** Mixxx's BPM, with the phase taken from kick-drum onsets. (Mixxx's own
-   beatgrid blob isn't read: its format isn't verified yet.)
+   beatgrid blob isn't read: its format isn't verified yet.) Or, with `--grid beat-this`,
+   every beat as the [Beat This](https://github.com/CPJKU/beat_this) model (MIT) hears it,
+   tempo changes included. That needs the optional extra, CPU-only PyTorch (about 1 GB):
+   `uv sync --extra beats`. The first run downloads the model (about 80 MB).
 2. **Phrase grid:** every 8 bars, at the offset where the track changes the most.
 3. **Change:** how different loudness and bass are in the 8 bars before and after a point.
 4. **Rules, no training:** "top 4" biggest changes, and "start + top 3".

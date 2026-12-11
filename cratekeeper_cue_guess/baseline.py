@@ -2,11 +2,15 @@
 
     python -m cratekeeper_cue_guess.baseline              # Cratekeeper's newest backup
     python -m cratekeeper_cue_guess.baseline --db copy.sqlite -v
+    python -m cratekeeper_cue_guess.baseline --grid beat-this   # beats from Beat This (needs the `beats` extra)
 
-Reads only: a copy of mixxxdb.sqlite and your audio files. Writes nothing.
+Reads only: a copy of mixxxdb.sqlite and your audio files. Writes only its own results file,
+one line per analyzed track (state folder, baseline-<grid>.jsonl), so a stopped run resumes where it
+left off. A track whose path, BPM or cues changed is analyzed again; delete the file to redo everything.
 
 For each marked track (4+ hot cues) with a BPM in Mixxx:
-1. Beat grid: Mixxx's BPM, with the phase found from the kick drum's onsets.
+1. Beat grid: Mixxx's BPM, with the phase found from the kick drum's onsets;
+   or with --grid beat-this, every beat as the Beat This model hears it (follows tempo changes).
 2. Phrase grid: every 8 bars (32 beats), at the offset where the track changes most.
 3. Change at a point: how much the loudness and the bass differ, 8 bars before vs. after.
 4. Rules: "top 4" (the 4 biggest changes), "start + top 3" (first beat, then the 3 biggest),
@@ -18,6 +22,7 @@ It then counts how many of your cues a guess lands near, and how many of your cu
 on the beat grid and on the phrase grid at all (if those are low, a better picker can't help).
 """
 import argparse
+import json
 import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -79,6 +84,23 @@ def true_bpm(bpm: float, genre: str | None) -> float:
     return bpm * 1.5 if DNB_TWO_THIRDS[0] <= bpm < DNB_TWO_THIRDS[1] else bpm
 
 
+_tracker = None
+
+
+def neural_beats(path: str) -> np.ndarray:
+    """Beat times in seconds from Beat This (CPJKU, final0 checkpoint, minimal peak-picking post-processing).
+    Loads the model once per process; the first call downloads the checkpoint (~80 MB) to torch's cache."""
+    global _tracker
+    if _tracker is None:
+        import torch
+        from beat_this.inference import Audio2Beats
+        torch.set_num_threads(1)  # main() already runs one worker process per CPU
+        _tracker = Audio2Beats("final0", device="cpu")
+    x, sr = sf.read(path, dtype="float32", always_2d=True)
+    beats, _downbeats = _tracker(x.mean(axis=1), sr)
+    return np.asarray(beats, dtype=float)
+
+
 def beat_frames(bass: np.ndarray, period: float) -> np.ndarray:
     """Frames of every beat: the phase whose beats land on the most bass onsets."""
     onset = np.maximum(np.diff(bass, prepend=bass[0]), 0)
@@ -131,9 +153,14 @@ def drops(r: np.ndarray, n: int = 2, apart: int = 2 * PHRASE) -> list[int]:
     return picked
 
 
-def guess(total, bass, fps: float, bpm: float) -> dict:
-    period = fps * 60 / bpm
-    beats = beat_frames(bass, period)
+def guess(total, bass, fps: float, bpm: float, beat_times: np.ndarray | None = None) -> dict:
+    """beat_times (seconds, 2+): use these beats instead of a fixed grid at bpm."""
+    if beat_times is None:
+        period = fps * 60 / bpm
+        beats = beat_frames(bass, period)
+    else:
+        beats = np.unique(np.round(np.asarray(beat_times) * fps).astype(int).clip(0, len(total) - 1))
+        period = float(np.median(np.diff(beats)))
     score = change(total, bass, beats, int(round(period * PHRASE)))
     offset = max(range(min(PHRASE, len(beats))), key=lambda o: score[o::PHRASE].sum())
     phrase = np.arange(offset, len(beats), PHRASE)
@@ -188,13 +215,57 @@ def analyze(track: dict) -> dict:
     if isinstance(loaded, dict):
         return loaded
     total, bass, fps = loaded
-    g = guess(total, bass, fps, track["bpm"])
+    times = None
+    if track.get("grid") == "beat-this":
+        try:
+            times = neural_beats(track["path"])
+        except Exception as e:
+            return {"skip": "Beat This failed", "error": str(e)}
+        if len(times) < 2:
+            return {"skip": "Beat This found no beats"}
+    g = guess(total, bass, fps, track["bpm"], times)
     beat, cues = 60 / track["bpm"], track["cues"]
     out = {"cues": len(cues), "on beat grid": near(g["beats"], cues, beat * ON_BEAT),
            "on phrase grid": near(g["phrase"], cues, beat)}
     for rule in RULES:
         out[rule] = {"beat": matched(g[rule], cues, beat), "bar": matched(g[rule], cues, 4 * beat), "guesses": g[rule]}
     return out
+
+
+def track_key(track: dict) -> str:
+    """Changes when anything the result depends on changes."""
+    return json.dumps([track["id"], track["path"], track["bpm"], track["cues"], track.get("grid")])
+
+
+def load_done(path: Path) -> dict[str, dict]:
+    """Saved results by track_key. A line cut short by a crash is skipped (that track runs again)."""
+    done = {}
+    if path.is_file():
+        for line in path.read_text().splitlines():
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            done[row["key"]] = row["result"]
+    return done
+
+
+def run(tracks: list[dict], path: Path, jobs: int | None) -> list[dict]:
+    """Results in track order: saved ones from path, the rest analyzed and appended to path as each finishes.
+    Skips aren't saved (they're cheap, and a moved or re-encoded file may work next time)."""
+    done = load_done(path)
+    todo = [t for t in tracks if track_key(t) not in done]
+    print(f"{len(tracks) - len(todo)} already in {path}, {len(todo)} to analyze", flush=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with ProcessPoolExecutor(jobs) as pool, path.open("a") as f:
+        for i, (t, r) in enumerate(zip(todo, pool.map(analyze, todo, chunksize=1)), 1):
+            done[track_key(t)] = r
+            if "skip" not in r:
+                f.write(json.dumps({"key": track_key(t), "result": r}) + "\n")
+                f.flush()
+            if i % 25 == 0:
+                print(f"  {i}/{len(todo)}", flush=True)
+    return [done[track_key(t)] for t in tracks]
 
 
 def newest_backup(cfg) -> Path:
@@ -213,20 +284,27 @@ def main(argv=None) -> int:
     ap.add_argument("--db", help="a copy of mixxxdb.sqlite (default: Cratekeeper's newest backup)")
     ap.add_argument("--limit", type=int, help="only the first N marked tracks, for a quick run")
     ap.add_argument("-j", "--jobs", type=int, help="worker processes (default: one per CPU)")
+    ap.add_argument("--grid", choices=("mixxx", "beat-this"), default="mixxx",
+                    help="beat grid: Mixxx's BPM with onset phase (default), or the Beat This model")
     ap.add_argument("-v", "--verbose", action="store_true", help="one line per track")
     args = ap.parse_args(argv)
+    if args.grid == "beat-this":
+        try:
+            import beat_this  # noqa: F401
+        except ImportError:
+            sys.exit("--grid beat-this needs the beats extra: uv sync --extra beats")
     cfg = host.load_config()
     path = Path(args.db).expanduser() if args.db else newest_backup(cfg)
     if path.resolve() == cfg.mixxx_db.resolve():
         sys.exit("That's Mixxx's live database; pass a copy (Cratekeeper's backups are copies)")
     con = db.connect(path)
     try:
-        tracks = marked_tracks(con)[: args.limit]
+        tracks = [{**t, "grid": args.grid} for t in marked_tracks(con)[: args.limit]]
     finally:
         con.close()
-    print(f"Database: {path}\n{len(tracks)} marked tracks")
-    with ProcessPoolExecutor(args.jobs) as pool:
-        results = list(pool.map(analyze, tracks, chunksize=4))
+    print(f"Database: {path}\n{len(tracks)} marked tracks, {args.grid} beat grid")
+    from cratekeeper_cue_guess import state_folder
+    results = run(tracks, state_folder() / f"baseline-{args.grid}.jsonl", args.jobs)
 
     skips = Counter(r["skip"] for r in results if "skip" in r)
     done = [(t, r) for t, r in zip(tracks, results) if "skip" not in r]

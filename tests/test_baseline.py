@@ -59,6 +59,14 @@ class Synthetic(unittest.TestCase):
         for want in (bar(8), bar(16)):
             self.assertLess(min(abs(t - want) for t in g["2 drops"]), BEAT / 2)
 
+    def test_given_beats(self):
+        """A beat tracker's beats (here the true ones) replace the fixed grid; the wrong BPM is then ignored."""
+        total, bass, fps = baseline.envelopes(str(self.wav))
+        g = baseline.guess(total, bass, fps, BPM / 2, START + BEAT * np.arange(64 * 4))
+        self.assertEqual(len(g["beats"]), 64 * 4)
+        for want in (bar(8), bar(16)):
+            self.assertLess(min(abs(t - want) for t in g["2 drops"]), BEAT / 2)
+
     def test_drops_stay_apart(self):
         r = np.zeros(200)
         r[[100, 101, 140, 30]] = [5, 4.9, 4, 3]
@@ -73,14 +81,20 @@ class Synthetic(unittest.TestCase):
             con.execute("UPDATE cues SET position = ? WHERE track_id = 1 AND hotcue = ?", (t * SR * 2, h))
         con.commit()
         con.close()
-        out = io.StringIO()
-        cfg = mock.Mock(mixxx_db=self.tmp / "not-this.sqlite")
-        with mock.patch.object(baseline.host, "load_config", return_value=cfg), contextlib.redirect_stdout(out):
-            self.assertEqual(baseline.main(["--db", str(dbfile), "-j", "1"]), 0)
-        text = out.getvalue()
-        self.assertIn("1 marked tracks", text)
-        self.assertIn("within 0.1 beat of the beat grid: 100%", text)
-        self.assertRegex(text, r"start \+ top 3\s+(75|100)%")
+        cfg = mock.Mock(mixxx_db=self.tmp / "not-this.sqlite", state_dir=self.tmp / "state")
+        for run in ("first", "resumed"):
+            out = io.StringIO()
+            with mock.patch.object(baseline.host, "load_config", return_value=cfg), contextlib.redirect_stdout(out):
+                self.assertEqual(baseline.main(["--db", str(dbfile), "-j", "1"]), 0)
+            text = out.getvalue()
+            self.assertIn("1 marked tracks", text)
+            self.assertIn("0 to analyze" if run == "resumed" else "1 to analyze", text)
+            self.assertIn("within 0.1 beat of the beat grid: 100%", text)
+            self.assertRegex(text, r"start \+ top 3\s+(75|100)%")
+        # a line cut short by a crash is ignored, so that track just runs again
+        saved = cfg.state_dir / "cue-guess" / "baseline-mixxx.jsonl"
+        saved.write_text(saved.read_text() + '{"key": "cut sh')
+        self.assertEqual(len(baseline.load_done(saved)), 1)
 
     def test_refuses_the_live_db(self):
         cfg = mock.Mock(mixxx_db=self.wav)
