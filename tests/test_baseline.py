@@ -96,6 +96,22 @@ class Synthetic(unittest.TestCase):
         saved.write_text(saved.read_text() + '{"key": "cut sh')
         self.assertEqual(len(baseline.load_done(saved)), 1)
 
+    def test_remap(self):
+        """A database from another machine: its paths start elsewhere, so they're rewritten to where the files are here."""
+        dbfile = self.tmp / "elsewhere.sqlite"
+        make_db(dbfile, [("/other/machine/track.wav", 4)], "/other/machine")
+        con = sqlite3.connect(dbfile)
+        con.execute("UPDATE library SET bpm = ?, samplerate = ?, channels = 2 WHERE id = 1", (BPM, SR))
+        con.commit()
+        con.close()
+        cfg = mock.Mock(mixxx_db=self.tmp / "not-this.sqlite", state_dir=self.tmp / "remap-state")
+        out = io.StringIO()
+        with mock.patch.object(baseline.host, "load_config", return_value=cfg), contextlib.redirect_stdout(out):
+            self.assertEqual(baseline.main(["--db", str(dbfile), "-j", "1", "--remap", f"/other/machine={self.wav.parent}"]), 0)
+        self.assertIn("Analyzed 1, skipped 0", out.getvalue())
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            baseline.main(["--db", str(dbfile), "--remap", "no-equals-sign"])
+
     def test_refuses_the_live_db(self):
         cfg = mock.Mock(mixxx_db=self.wav)
         with mock.patch.object(baseline.host, "load_config", return_value=cfg), self.assertRaises(SystemExit):

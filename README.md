@@ -86,6 +86,7 @@ A rows file made with a different feature list is refused; export it again after
 ```
 uv run python -m cratekeeper_cue_guess.baseline           # Cratekeeper's newest database backup
 uv run python -m cratekeeper_cue_guess.baseline --db ~/copy-of-mixxxdb.sqlite -v --limit 20
+uv run python -m cratekeeper_cue_guess.baseline --db copy.sqlite --remap /home/me/Music=/mnt/music  # another machine's library copy
 ```
 
 It reads a copy of `mixxxdb.sqlite` (it refuses the live one) and your audio files, and

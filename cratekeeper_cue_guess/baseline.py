@@ -3,6 +3,7 @@
     python -m cratekeeper_cue_guess.baseline              # Cratekeeper's newest backup
     python -m cratekeeper_cue_guess.baseline --db copy.sqlite -v
     python -m cratekeeper_cue_guess.baseline --grid beat-this   # beats from Beat This (needs the `beats` extra)
+    python -m cratekeeper_cue_guess.baseline --db copy.sqlite --remap /home/me/Music=/mnt/music   # on another machine
 
 Reads only: a copy of mixxxdb.sqlite and your audio files. Writes only its own results file,
 one line per analyzed track (state folder, baseline-<grid>.jsonl), so a stopped run resumes where it
@@ -286,8 +287,13 @@ def main(argv=None) -> int:
     ap.add_argument("-j", "--jobs", type=int, help="worker processes (default: one per CPU)")
     ap.add_argument("--grid", choices=("mixxx", "beat-this"), default="mixxx",
                     help="beat grid: Mixxx's BPM with onset phase (default), or the Beat This model")
+    ap.add_argument("--remap", metavar="OLD=NEW",
+                    help="read audio files starting with OLD from NEW instead: a database copied from another machine")
     ap.add_argument("-v", "--verbose", action="store_true", help="one line per track")
     args = ap.parse_args(argv)
+    old, eq, new = (args.remap or "").partition("=")
+    if args.remap and not (eq and old and new):
+        ap.error("--remap takes OLD=NEW, e.g. /home/me/Music=/mnt/music")
     if args.grid == "beat-this":
         try:
             import beat_this  # noqa: F401
@@ -302,6 +308,9 @@ def main(argv=None) -> int:
         tracks = [{**t, "grid": args.grid} for t in marked_tracks(con)[: args.limit]]
     finally:
         con.close()
+    for t in tracks:
+        if old and t["path"] and t["path"].startswith(old):
+            t["path"] = new + t["path"][len(old):]
     print(f"Database: {path}\n{len(tracks)} marked tracks, {args.grid} beat grid")
     from cratekeeper_cue_guess import state_folder
     results = run(tracks, state_folder() / f"baseline-{args.grid}.jsonl", args.jobs)
