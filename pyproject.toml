@@ -15,6 +15,8 @@ dependencies = [
 [project.optional-dependencies]
 # Beat This (CPJKU, MIT): neural beat/downbeat tracker, an alternative to Mixxx's BPM + bass-onset phase.
 beats = ["beat-this>=1.1.0", "torch>=2", "torchaudio"]
+# madmom's DBN for --grid beat-this-dbn. Unreleased since 2018, so from git; it compiles C code (needs a compiler on Windows).
+dbn = ["madmom @ git+https://github.com/CPJKU/madmom@27f032e8947204902c675e5e341a3faf5dc86dae"]
 
 [[tool.uv.index]]
 name = "pytorch-cpu"

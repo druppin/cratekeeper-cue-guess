@@ -1,4 +1,5 @@
 import contextlib
+import importlib.util
 import io
 import sqlite3
 import tempfile
@@ -66,6 +67,19 @@ class Synthetic(unittest.TestCase):
         self.assertEqual(len(g["beats"]), 64 * 4)
         for want in (bar(8), bar(16)):
             self.assertLess(min(abs(t - want) for t in g["2 drops"]), BEAT / 2)
+
+    @unittest.skipUnless(importlib.util.find_spec("madmom"), "needs the dbn extra")
+    def test_dbn_drops_a_stray_peak(self):
+        """Model output with a beat every 0.5 s (50 frames/s) and one stray peak between two beats, as in a fill:
+        minimal keeps it, the DBN keeps only the steady pulse."""
+        beat = np.full(50 * 60, -10.0, dtype=np.float32)
+        beat[25::25] = 10
+        beat[25 * 40 + 12] = 10
+        down = np.full_like(beat, -10.0)
+        down[25::100] = 10
+        self.assertEqual(len(baseline.frames_to_beats(beat, down, "minimal")), len(beat[25::25]) + 1)
+        dbn = baseline.frames_to_beats(beat, down, "dbn")
+        self.assertLess(np.abs(np.diff(dbn) - 0.5).max(), 0.03)
 
     def test_drops_stay_apart(self):
         r = np.zeros(200)

@@ -3,6 +3,7 @@
     python -m cratekeeper_cue_guess.baseline              # Cratekeeper's newest backup
     python -m cratekeeper_cue_guess.baseline --db copy.sqlite -v
     python -m cratekeeper_cue_guess.baseline --grid beat-this   # beats from Beat This (needs the `beats` extra)
+    python -m cratekeeper_cue_guess.baseline --grid beat-this-dbn   # cleaned up by madmom's DBN (needs the `dbn` extra)
     python -m cratekeeper_cue_guess.baseline --db copy.sqlite --remap /home/me/Music=/mnt/music   # on another machine
 
 Reads only: a copy of mixxxdb.sqlite and your audio files. Writes only its own results file,
@@ -11,7 +12,9 @@ left off. A track whose path, BPM or cues changed is analyzed again; delete the 
 
 For each marked track (4+ hot cues) with a BPM in Mixxx:
 1. Beat grid: Mixxx's BPM, with the phase found from the kick drum's onsets;
-   or with --grid beat-this, every beat as the Beat This model hears it (follows tempo changes).
+   or with --grid beat-this, every beat as the Beat This model hears it (follows tempo changes);
+   --grid beat-this-dbn keeps only beats that form a steady pulse (drops stray hits in fills and breakdowns).
+   The model's raw output is kept per track (state folder, beat-this-frames/), so it runs once per track.
 2. Phrase grid: every 8 bars (32 beats), at the offset where the track changes most.
 3. Change at a point: how much the loudness and the bass differ, 8 bars before vs. after.
 4. Rules: "top 4" (the 4 biggest changes), "start + top 3" (first beat, then the 3 biggest),
@@ -85,20 +88,42 @@ def true_bpm(bpm: float, genre: str | None) -> float:
     return bpm * 1.5 if DNB_TWO_THIRDS[0] <= bpm < DNB_TWO_THIRDS[1] else bpm
 
 
-_tracker = None
+_model, _post = None, {}
 
 
-def neural_beats(path: str) -> np.ndarray:
-    """Beat times in seconds from Beat This (CPJKU, final0 checkpoint, minimal peak-picking post-processing).
-    Loads the model once per process; the first call downloads the checkpoint (~80 MB) to torch's cache."""
-    global _tracker
-    if _tracker is None:
+def neural_frames(track: dict, cache: Path | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Beat This (CPJKU, final0 checkpoint): beat and downbeat logits, 50 per second. The slow part.
+    Kept in cache as <track id>-<file bytes>.npz: the same file on another machine has the same name,
+    so a cache made on a fast machine can be copied to this one. Loads the model once per process;
+    the first call downloads it (~80 MB) to torch's cache."""
+    global _model
+    saved = cache / f"{track['id']}-{Path(track['path']).stat().st_size}.npz" if cache else None
+    if saved and saved.is_file():
+        with np.load(saved) as z:
+            return z["beat"].astype(np.float32), z["downbeat"].astype(np.float32)
+    if _model is None:
         import torch
-        from beat_this.inference import Audio2Beats
+        from beat_this.inference import Audio2Frames
         torch.set_num_threads(1)  # main() already runs one worker process per CPU
-        _tracker = Audio2Beats("final0", device="cpu")
-    x, sr = sf.read(path, dtype="float32", always_2d=True)
-    beats, _downbeats = _tracker(x.mean(axis=1), sr)
+        _model = Audio2Frames("final0", device="cpu")
+    x, sr = sf.read(track["path"], dtype="float32", always_2d=True)
+    beat, down = (v.float().cpu().numpy() for v in _model(x.mean(axis=1), sr))
+    if saved:
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        tmp = saved.with_suffix(".tmp.npz")
+        np.savez_compressed(tmp, beat=beat.astype(np.float16), downbeat=down.astype(np.float16))
+        tmp.replace(saved)  # whole file or nothing
+    return beat, down
+
+
+def frames_to_beats(beat: np.ndarray, down: np.ndarray, how: str = "minimal") -> np.ndarray:
+    """Beat times in seconds. minimal: every likely peak. dbn: madmom's DBN as Beat This sets it up
+    (55-215 BPM, 3 or 4 beats a bar), which keeps only beats that form a steady pulse."""
+    import torch
+    from beat_this.model.postprocessor import Postprocessor
+    if how not in _post:
+        _post[how] = Postprocessor(how)
+    beats, _downbeats = _post[how](torch.from_numpy(beat), torch.from_numpy(down))
     return np.asarray(beats, dtype=float)
 
 
@@ -217,9 +242,9 @@ def analyze(track: dict) -> dict:
         return loaded
     total, bass, fps = loaded
     times = None
-    if track.get("grid") == "beat-this":
+    if track.get("grid", "mixxx").startswith("beat-this"):
         try:
-            times = neural_beats(track["path"])
+            times = frames_to_beats(*neural_frames(track, track.get("cache")), "dbn" if track["grid"].endswith("dbn") else "minimal")
         except Exception as e:
             return {"skip": "Beat This failed", "error": str(e)}
         if len(times) < 2:
@@ -285,8 +310,8 @@ def main(argv=None) -> int:
     ap.add_argument("--db", help="a copy of mixxxdb.sqlite (default: Cratekeeper's newest backup)")
     ap.add_argument("--limit", type=int, help="only the first N marked tracks, for a quick run")
     ap.add_argument("-j", "--jobs", type=int, help="worker processes (default: one per CPU)")
-    ap.add_argument("--grid", choices=("mixxx", "beat-this"), default="mixxx",
-                    help="beat grid: Mixxx's BPM with onset phase (default), or the Beat This model")
+    ap.add_argument("--grid", choices=("mixxx", "beat-this", "beat-this-dbn"), default="mixxx",
+                    help="beat grid: Mixxx's BPM with onset phase (default), the Beat This model, or Beat This cleaned up by a DBN")
     ap.add_argument("--remap", metavar="OLD=NEW",
                     help="read audio files starting with OLD from NEW instead: a database copied from another machine")
     ap.add_argument("-v", "--verbose", action="store_true", help="one line per track")
@@ -294,25 +319,31 @@ def main(argv=None) -> int:
     old, eq, new = (args.remap or "").partition("=")
     if args.remap and not (eq and old and new):
         ap.error("--remap takes OLD=NEW, e.g. /home/me/Music=/mnt/music")
-    if args.grid == "beat-this":
+    if args.grid != "mixxx":
         try:
             import beat_this  # noqa: F401
         except ImportError:
-            sys.exit("--grid beat-this needs the beats extra: uv sync --extra beats")
+            sys.exit(f"--grid {args.grid} needs the beats extra: uv sync --extra beats")
+    if args.grid == "beat-this-dbn":
+        try:
+            import madmom  # noqa: F401
+        except ImportError:
+            sys.exit("--grid beat-this-dbn needs the dbn extra too: uv sync --extra beats --extra dbn")
     cfg = host.load_config()
     path = Path(args.db).expanduser() if args.db else newest_backup(cfg)
     if path.resolve() == cfg.mixxx_db.resolve():
         sys.exit("That's Mixxx's live database; pass a copy (Cratekeeper's backups are copies)")
     con = db.connect(path)
     try:
-        tracks = [{**t, "grid": args.grid} for t in marked_tracks(con)[: args.limit]]
+        from cratekeeper_cue_guess import state_folder
+        cache = state_folder() / "beat-this-frames"
+        tracks = [{**t, "grid": args.grid, "cache": cache} for t in marked_tracks(con)[: args.limit]]
     finally:
         con.close()
     for t in tracks:
         if old and t["path"] and t["path"].startswith(old):
             t["path"] = new + t["path"][len(old):]
     print(f"Database: {path}\n{len(tracks)} marked tracks, {args.grid} beat grid")
-    from cratekeeper_cue_guess import state_folder
     results = run(tracks, state_folder() / f"baseline-{args.grid}.jsonl", args.jobs)
 
     skips = Counter(r["skip"] for r in results if "skip" in r)
