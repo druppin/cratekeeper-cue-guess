@@ -77,9 +77,31 @@ class Synthetic(unittest.TestCase):
         beat[25 * 40 + 12] = 10
         down = np.full_like(beat, -10.0)
         down[25::100] = 10
-        self.assertEqual(len(baseline.frames_to_beats(beat, down, "minimal")), len(beat[25::25]) + 1)
-        dbn = baseline.frames_to_beats(beat, down, "dbn")
+        self.assertEqual(len(baseline.frames_to_beats(beat, down, "minimal")[0]), len(beat[25::25]) + 1)
+        dbn = baseline.frames_to_beats(beat, down, "dbn")[0]
         self.assertLess(np.abs(np.diff(dbn) - 0.5).max(), 0.03)
+
+    def test_fit_grid(self):
+        """Beats at 120 BPM with a stray, and a half-time stretch, as the DBN gives in a DnB breakdown:
+        the fitted grid stays straight, and downbeats on every 4th beat from beat 2 give bar phase 2."""
+        true = 0.2 + 0.5 * np.arange(402)
+        beats = np.sort(np.concatenate([np.delete(true, np.arange(101, 160, 2)), [30.33]]))
+        downs = true[2::4]
+        grid, bar = baseline.fit_grid(beats, downs, 120, 200.5)
+        np.testing.assert_allclose(grid, true[:len(grid)], atol=0.01)
+        self.assertEqual((len(grid), bar), (401, 2))
+        # read at half Mixxx's tempo: a beat goes back between each; the bars stay put
+        grid, bar = baseline.fit_grid(true[::2], downs, 120, 200.5)
+        np.testing.assert_allclose(grid, true[:len(grid)], atol=0.01)
+        self.assertEqual(bar, 2)
+        self.assertIsNone(baseline.fit_grid(true, np.zeros(0), 120, 200.5)[1])
+
+    def test_bar_phase_limits_phrase_starts(self):
+        total, bass, fps = baseline.envelopes(str(self.wav))
+        beats = START + BEAT * np.arange(64 * 4)
+        for bar in range(4):
+            g = baseline.guess(total, bass, fps, BPM, beats, bar)
+            self.assertEqual(round((g["phrase"][0] - START) / BEAT) % 4, bar)
 
     def test_drops_stay_apart(self):
         r = np.zeros(200)

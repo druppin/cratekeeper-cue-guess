@@ -2,6 +2,7 @@
 
     python -m cratekeeper_cue_guess.ranker              # Cratekeeper's newest backup
     python -m cratekeeper_cue_guess.ranker --db copy.sqlite
+    python -m cratekeeper_cue_guess.ranker --grid beat-this-fit   # on the fitted Beat This grid (needs the beats and dbn extras)
 
 Reads only: a copy of mixxxdb.sqlite and your audio files. Writes nothing.
 
@@ -105,12 +106,18 @@ def spectral(mel: np.ndarray, chroma: np.ndarray, idx: np.ndarray) -> np.ndarray
     return np.array(rows).reshape(len(idx), -1)
 
 
-def analysis(total, bass, fps: float, bpm: float, mel: np.ndarray, chroma: np.ndarray) -> dict:
+def analysis(total, bass, fps: float, bpm: float, mel: np.ndarray, chroma: np.ndarray, grid=(None, None)) -> dict:
     """Everything per beat that features() reads: the beat grid, rises, change, 1-bar peaks, the
     phrase phase (where the 1-bar change adds up highest: right within a beat on 79% of
-    tracks, 2026-11-13) and the mel spectrum and chroma averaged over each beat."""
-    period = fps * 60 / bpm
-    beats = b.beat_frames(bass, period)
+    tracks, 2026-11-13) and the mel spectrum and chroma averaged over each beat.
+    grid: (beat times, bar) from baseline.beat_grid; (None, None) is Mixxx's BPM."""
+    times, bar = grid
+    if times is None:
+        period = fps * 60 / bpm
+        beats = b.beat_frames(bass, period)
+    else:
+        beats = np.unique(np.round(np.asarray(times) * fps).astype(int).clip(0, len(total) - 1))
+        period = float(np.median(np.diff(beats)))
     width = int(round(period * b.PHRASE))
     long = b.rise(total, bass, beats, width)
     short = b.rise(total, bass, beats, int(round(period * 4)))
@@ -118,7 +125,7 @@ def analysis(total, bass, fps: float, bpm: float, mel: np.ndarray, chroma: np.nd
     ok = np.flatnonzero(np.isfinite(long) & np.isfinite(short))
     return {"beats": beats, "fps": fps, "width": width, "long": long, "short": short, "ch": ch, "ok": ok,
             "peaks": [i for i in ok if b.sharpen(short, i) == i], "total": total, "bass": bass,
-            "phase": max(range(b.PHRASE), key=lambda p: ch[p::b.PHRASE].sum()),
+            "phase": max((p for p in range(b.PHRASE) if bar is None or p % 4 == bar), key=lambda p: ch[p::b.PHRASE].sum()),
             "mel": per_beat(mel, beats), "chroma": per_beat(chroma, beats)}
 
 
@@ -141,12 +148,12 @@ def features(A: dict, idx: np.ndarray) -> np.ndarray:
                             spectral(A["mel"], A["chroma"], idx)])
 
 
-def candidates(total, bass, fps: float, bpm: float, mel: np.ndarray, chroma: np.ndarray):
+def candidates(total, bass, fps: float, bpm: float, mel: np.ndarray, chroma: np.ndarray, grid=(None, None)):
     """Beat frames, drop candidate beat indices, and one feature row per candidate.
 
     Candidates: the peaks of the 1-bar rise, plus every 8-bar phrase start.
     """
-    return drop_candidates(analysis(total, bass, fps, bpm, mel, chroma))
+    return drop_candidates(analysis(total, bass, fps, bpm, mel, chroma, grid))
 
 
 def drop_candidates(A: dict):
@@ -170,16 +177,19 @@ def prepare(track: dict) -> dict:
     if isinstance(loaded, dict):
         return loaded
     total, bass, fps = loaded
+    grid = b.beat_grid(track, len(total) / fps)
+    if isinstance(grid, dict):
+        return grid
     try:
         mel, chroma = spectra(track["path"])
     except Exception as e:
         return {"skip": f"can't decode ({Path(track['path']).suffix or 'no extension'})", "error": str(e)}
-    beats, idx, X = candidates(total, bass, fps, track["bpm"], mel, chroma)
+    beats, idx, X = candidates(total, bass, fps, track["bpm"], mel, chroma, grid)
     beat = 60 / track["bpm"]
     times = beats[idx] / fps
     labels = drop_cues(track["cues"], beat)
     y = np.array([any(abs(t - c) <= beat for c in labels) for t in times], dtype=float)
-    rule = b.guess(total, bass, fps, track["bpm"])["2 drops"]
+    rule = b.guess(total, bass, fps, track["bpm"], *grid)["2 drops"]
     return {"X": X, "y": y, "idx": idx, "beats": beats / fps, "cues": track["cues"], "beat": beat,
             "rule": rule, "reachable": sum(any(abs(t - c) <= beat for t in times) for c in labels), "drops": len(labels)}
 
@@ -207,17 +217,19 @@ def main(argv=None) -> int:
     ap.add_argument("--db", help="a copy of mixxxdb.sqlite (default: Cratekeeper's newest backup)")
     ap.add_argument("--limit", type=int, help="only the first N marked tracks, for a quick run")
     ap.add_argument("-j", "--jobs", type=int, help="worker processes (default: one per CPU)")
+    ap.add_argument("--grid", choices=b.GRIDS, default="mixxx", help="beat grid, as in the baseline (default: Mixxx's BPM)")
     args = ap.parse_args(argv)
     cfg = host.load_config()
     path = Path(args.db).expanduser() if args.db else b.newest_backup(cfg)
     if path.resolve() == cfg.mixxx_db.resolve():
         sys.exit("That's Mixxx's live database; pass a copy (Cratekeeper's backups are copies)")
+    setup = b.grid_setup(args.grid, args.jobs)
     con = db.connect(path)
     try:
-        tracks = b.marked_tracks(con)[: args.limit]
+        tracks = [{**t, **setup} for t in b.marked_tracks(con)[: args.limit]]
     finally:
         con.close()
-    print(f"Database: {path}\n{len(tracks)} marked tracks")
+    print(f"Database: {path}\n{len(tracks)} marked tracks, {args.grid} beat grid")
     with ProcessPoolExecutor(args.jobs) as pool:
         results = list(pool.map(prepare, tracks, chunksize=4))
     skips = Counter(r["skip"] for r in results if "skip" in r)

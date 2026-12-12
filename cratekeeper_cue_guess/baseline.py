@@ -4,6 +4,7 @@
     python -m cratekeeper_cue_guess.baseline --db copy.sqlite -v
     python -m cratekeeper_cue_guess.baseline --grid beat-this   # beats from Beat This (needs the `beats` extra)
     python -m cratekeeper_cue_guess.baseline --grid beat-this-dbn   # cleaned up by madmom's DBN (needs the `dbn` extra)
+    python -m cratekeeper_cue_guess.baseline --grid beat-this-fit   # a straight grid fitted to those, with bars (best)
     python -m cratekeeper_cue_guess.baseline --db copy.sqlite --remap /home/me/Music=/mnt/music   # on another machine
 
 Reads only: a copy of mixxxdb.sqlite and your audio files. Writes only its own results file,
@@ -13,9 +14,12 @@ left off. A track whose path, BPM or cues changed is analyzed again; delete the 
 For each marked track (4+ hot cues) with a BPM in Mixxx:
 1. Beat grid: Mixxx's BPM, with the phase found from the kick drum's onsets;
    or with --grid beat-this, every beat as the Beat This model hears it (follows tempo changes);
-   --grid beat-this-dbn keeps only beats that form a steady pulse (drops stray hits in fills and breakdowns).
+   --grid beat-this-dbn keeps only beats that form a steady pulse (drops stray hits in fills and breakdowns);
+   --grid beat-this-fit fits one straight grid to those, at Mixxx's tempo if they run at half or double it,
+   so half-time sections can't shift the beat count, and starts phrases only on bar starts.
    The model's raw output is kept per track (state folder, beat-this-frames/), so it runs once per track.
-2. Phrase grid: every 8 bars (32 beats), at the offset where the track changes most.
+2. Phrase grid: every 8 bars (32 beats), at the offset where the track changes most
+   (with beat-this-fit, only offsets on a bar start).
 3. Change at a point: how much the loudness and the bass differ, 8 bars before vs. after.
 4. Rules: "top 4" (the 4 biggest changes), "start + top 3" (first beat, then the 3 biggest),
    and "2 drops" (the 2 biggest rises in loudness and bass, each with a cue 8 bars before it:
@@ -46,6 +50,7 @@ EPS = 1e-10
 RULES = ("top 4", "start + top 3", "2 drops")
 INTRO = 2 * PHRASE  # beats: no drop in the first 16 bars (the first run's earliest drop was ~20 bars in)
 DNB_HALF, DNB_TWO_THIRDS = (80, 95), (105, 125)  # BPM ranges where Mixxx misreads DnB: 67 tracks at 86-88, 17 at 107-117 (2026-11-18)
+GRIDS = ("mixxx", "beat-this", "beat-this-dbn", "beat-this-fit")
 ON_BEAT = 0.1  # of a beat: how close a cue must be to count as on the grid (~45 ms at 130 BPM)
 
 
@@ -117,15 +122,39 @@ def neural_frames(track: dict, cache: Path | None = None) -> tuple[np.ndarray, n
     return beat, down
 
 
-def frames_to_beats(beat: np.ndarray, down: np.ndarray, how: str = "minimal") -> np.ndarray:
-    """Beat times in seconds. minimal: every likely peak. dbn: madmom's DBN as Beat This sets it up
-    (55-215 BPM, 3 or 4 beats a bar), which keeps only beats that form a steady pulse."""
+def frames_to_beats(beat: np.ndarray, down: np.ndarray, how: str = "minimal") -> tuple[np.ndarray, np.ndarray]:
+    """Beat and downbeat times in seconds. minimal: every likely peak. dbn: madmom's DBN as Beat This
+    sets it up (55-215 BPM, 3 or 4 beats a bar), which keeps only beats that form a steady pulse."""
     import torch
     from beat_this.model.postprocessor import Postprocessor
     if how not in _post:
         _post[how] = Postprocessor(how)
-    beats, _downbeats = _post[how](torch.from_numpy(beat), torch.from_numpy(down))
-    return np.asarray(beats, dtype=float)
+    beats, downbeats = _post[how](torch.from_numpy(beat), torch.from_numpy(down))
+    return np.asarray(beats, dtype=float), np.asarray(downbeats, dtype=float)
+
+
+def fit_grid(beats: np.ndarray, downbeats: np.ndarray, bpm: float, duration: float) -> tuple[np.ndarray, int | None]:
+    """A straight grid (beat times, seconds) fitted to the beats that sit on it, so half-time sections and
+    stray beats don't shift the beat count; at Mixxx's tempo if the beats run at half or double it.
+    Also which grid beat (index mod 4) starts a bar, or None without downbeats."""
+    iv = np.diff(beats)
+    p = float(np.median(iv))
+    p = float(iv[np.abs(iv / p - 1) < 0.15].mean())  # 50 fps steps average out over hundreds of beats
+    t0 = np.angle(np.exp(2j * np.pi * beats / p).mean()) / (2 * np.pi) * p  # phase from every beat, not the first
+    for _ in range(3):
+        n = np.round((beats - t0) / p)
+        ok = np.abs(beats - (t0 + n * p)) < 0.15 * p
+        p, t0 = np.polyfit(n[ok], beats[ok], 1)
+    ratio = 60 / p / bpm
+    if abs(ratio - 0.5) < 0.03:  # half-time read: put a beat between each
+        p /= 2
+    elif abs(ratio - 2) < 0.06:  # double-time read: keep the half of the beats the downbeats fall on
+        p *= 2
+        t0 += p / 2 * (np.mean(np.round((downbeats - t0) / (p / 2)) % 2) > 0.5) if len(downbeats) else 0
+    grid = t0 + p * np.arange(np.ceil(-t0 / p), (duration - t0) / p)
+    # bars: the beat of 4 most downbeats land on (needing them to agree didn't help: 2026-12-12, 956 tracks)
+    on = np.round((downbeats - grid[0]) / p).astype(int) % 4 if len(grid) else np.zeros(0, int)
+    return grid, int(np.bincount(on, minlength=4).argmax()) if len(on) else None
 
 
 def beat_frames(bass: np.ndarray, period: float) -> np.ndarray:
@@ -180,8 +209,9 @@ def drops(r: np.ndarray, n: int = 2, apart: int = 2 * PHRASE) -> list[int]:
     return picked
 
 
-def guess(total, bass, fps: float, bpm: float, beat_times: np.ndarray | None = None) -> dict:
-    """beat_times (seconds, 2+): use these beats instead of a fixed grid at bpm."""
+def guess(total, bass, fps: float, bpm: float, beat_times: np.ndarray | None = None, bar: int | None = None) -> dict:
+    """beat_times (seconds, 2+): use these beats instead of a fixed grid at bpm.
+    bar: phrases start only on beats with this index mod 4 (the bar starts)."""
     if beat_times is None:
         period = fps * 60 / bpm
         beats = beat_frames(bass, period)
@@ -189,7 +219,8 @@ def guess(total, bass, fps: float, bpm: float, beat_times: np.ndarray | None = N
         beats = np.unique(np.round(np.asarray(beat_times) * fps).astype(int).clip(0, len(total) - 1))
         period = float(np.median(np.diff(beats)))
     score = change(total, bass, beats, int(round(period * PHRASE)))
-    offset = max(range(min(PHRASE, len(beats))), key=lambda o: score[o::PHRASE].sum())
+    offsets = [o for o in range(min(PHRASE, len(beats))) if bar is None or o % 4 == bar] or [0]
+    offset = max(offsets, key=lambda o: score[o::PHRASE].sum())
     phrase = np.arange(offset, len(beats), PHRASE)
     top = phrase[np.argsort(-score[phrase], kind="stable")]
     seconds = lambda idx: sorted(float(beats[i] / fps) for i in idx)  # noqa: E731
@@ -236,21 +267,47 @@ def load(track: dict):
         return {"skip": f"can't decode ({Path(track['path']).suffix or 'no extension'})", "error": str(e)}
 
 
+def beat_grid(track: dict, duration: float):
+    """(beat times in seconds, bar) for track["grid"]: (None, None) for Mixxx's grid, else {"skip": reason}."""
+    grid = track.get("grid", "mixxx")
+    if grid == "mixxx":
+        return None, None
+    try:
+        times, downs = frames_to_beats(*neural_frames(track, track.get("cache")), "minimal" if grid == "beat-this" else "dbn")
+    except Exception as e:
+        return {"skip": "Beat This failed", "error": str(e)}
+    if len(times) < 8:
+        return {"skip": "Beat This found no beats"}
+    return fit_grid(times, downs, track["bpm"], duration) if grid == "beat-this-fit" else (times, None)
+
+
+def grid_setup(grid: str, jobs: int | None) -> dict:
+    """What each track needs for --grid; exits with the install command if an extra is missing."""
+    if grid != "mixxx":
+        try:
+            import beat_this  # noqa: F401
+        except ImportError:
+            sys.exit(f"--grid {grid} needs the beats extra: uv sync --extra beats")
+    if grid in ("beat-this-dbn", "beat-this-fit"):
+        try:
+            import madmom  # noqa: F401
+        except ImportError:
+            sys.exit(f"--grid {grid} needs the dbn extra too: uv sync --extra beats --extra dbn")
+    from cratekeeper_cue_guess import state_folder
+    return {"grid": grid, "cache": state_folder() / "beat-this-frames",
+            "threads": max(1, (os.cpu_count() or 1) // (jobs or os.cpu_count() or 1))}
+
+
 def analyze(track: dict) -> dict:
     """One track's result, or {"skip": reason}. Runs in a worker process."""
     loaded = load(track)
     if isinstance(loaded, dict):
         return loaded
     total, bass, fps = loaded
-    times = None
-    if track.get("grid", "mixxx").startswith("beat-this"):
-        try:
-            times = frames_to_beats(*neural_frames(track, track.get("cache")), "dbn" if track["grid"].endswith("dbn") else "minimal")
-        except Exception as e:
-            return {"skip": "Beat This failed", "error": str(e)}
-        if len(times) < 2:
-            return {"skip": "Beat This found no beats"}
-    g = guess(total, bass, fps, track["bpm"], times)
+    grid = beat_grid(track, len(total) / fps)
+    if isinstance(grid, dict):
+        return grid
+    g = guess(total, bass, fps, track["bpm"], *grid)
     beat, cues = 60 / track["bpm"], track["cues"]
     out = {"cues": len(cues), "on beat grid": near(g["beats"], cues, beat * ON_BEAT),
            "on phrase grid": near(g["phrase"], cues, beat)}
@@ -311,8 +368,8 @@ def main(argv=None) -> int:
     ap.add_argument("--db", help="a copy of mixxxdb.sqlite (default: Cratekeeper's newest backup)")
     ap.add_argument("--limit", type=int, help="only the first N marked tracks, for a quick run")
     ap.add_argument("-j", "--jobs", type=int, help="worker processes (default: one per CPU)")
-    ap.add_argument("--grid", choices=("mixxx", "beat-this", "beat-this-dbn"), default="mixxx",
-                    help="beat grid: Mixxx's BPM with onset phase (default), the Beat This model, or Beat This cleaned up by a DBN")
+    ap.add_argument("--grid", choices=GRIDS, default="mixxx",
+                    help="beat grid: Mixxx's BPM with onset phase (default), the Beat This model, cleaned up by a DBN, or a grid fitted to that")
     ap.add_argument("--remap", metavar="OLD=NEW",
                     help="read audio files starting with OLD from NEW instead: a database copied from another machine")
     ap.add_argument("-v", "--verbose", action="store_true", help="one line per track")
@@ -320,33 +377,21 @@ def main(argv=None) -> int:
     old, eq, new = (args.remap or "").partition("=")
     if args.remap and not (eq and old and new):
         ap.error("--remap takes OLD=NEW, e.g. /home/me/Music=/mnt/music")
-    if args.grid != "mixxx":
-        try:
-            import beat_this  # noqa: F401
-        except ImportError:
-            sys.exit(f"--grid {args.grid} needs the beats extra: uv sync --extra beats")
-    if args.grid == "beat-this-dbn":
-        try:
-            import madmom  # noqa: F401
-        except ImportError:
-            sys.exit("--grid beat-this-dbn needs the dbn extra too: uv sync --extra beats --extra dbn")
     cfg = host.load_config()
     path = Path(args.db).expanduser() if args.db else newest_backup(cfg)
     if path.resolve() == cfg.mixxx_db.resolve():
         sys.exit("That's Mixxx's live database; pass a copy (Cratekeeper's backups are copies)")
+    setup = grid_setup(args.grid, args.jobs)
     con = db.connect(path)
     try:
-        from cratekeeper_cue_guess import state_folder
-        cache = state_folder() / "beat-this-frames"
-        threads = max(1, (os.cpu_count() or 1) // (args.jobs or os.cpu_count() or 1))
-        tracks = [{**t, "grid": args.grid, "cache": cache, "threads": threads} for t in marked_tracks(con)[: args.limit]]
+        tracks = [{**t, **setup} for t in marked_tracks(con)[: args.limit]]
     finally:
         con.close()
     for t in tracks:
         if old and t["path"] and t["path"].startswith(old):
             t["path"] = new + t["path"][len(old):]
     print(f"Database: {path}\n{len(tracks)} marked tracks, {args.grid} beat grid")
-    results = run(tracks, state_folder() / f"baseline-{args.grid}.jsonl", args.jobs)
+    results = run(tracks, setup["cache"].parent / f"baseline-{args.grid}.jsonl", args.jobs)
 
     skips = Counter(r["skip"] for r in results if "skip" in r)
     done = [(t, r) for t, r in zip(tracks, results) if "skip" not in r]

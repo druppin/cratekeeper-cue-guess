@@ -97,6 +97,10 @@ writes nothing. For each marked track (4+ hot cues) with a BPM in Mixxx:
    every beat as the [Beat This](https://github.com/CPJKU/beat_this) model (MIT) hears it,
    tempo changes included. That needs the optional extra, CPU-only PyTorch (about 1 GB):
    `uv sync --extra beats`. The first run downloads the model (about 80 MB).
+   `--grid beat-this-dbn` keeps only the beats that form a steady pulse (madmom's DBN:
+   `uv sync --extra beats --extra dbn`), and `--grid beat-this-fit` fits one straight grid
+   to those, at Mixxx's tempo if they run at half or double it, with phrases starting on bar starts.
+   On 956 tracks (2026-12-12), cues on the phrase grid: Mixxx 40%, beat-this-fit 45%.
 2. **Phrase grid:** every 8 bars, at the offset where the track changes the most.
 3. **Change:** how different loudness and bass are in the 8 bars before and after a point.
 4. **Rules, no training:** "top 4" biggest changes, and "start + top 3".
