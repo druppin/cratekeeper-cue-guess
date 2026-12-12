@@ -27,6 +27,7 @@ on the beat grid and on the phrase grid at all (if those are low, a better picke
 """
 import argparse
 import json
+import os
 import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -104,7 +105,7 @@ def neural_frames(track: dict, cache: Path | None = None) -> tuple[np.ndarray, n
     if _model is None:
         import torch
         from beat_this.inference import Audio2Frames
-        torch.set_num_threads(1)  # main() already runs one worker process per CPU
+        torch.set_num_threads(track.get("threads", 1))  # this worker's share of the CPUs
         _model = Audio2Frames("final0", device="cpu")
     x, sr = sf.read(track["path"], dtype="float32", always_2d=True)
     beat, down = (v.float().cpu().numpy() for v in _model(x.mean(axis=1), sr))
@@ -337,7 +338,8 @@ def main(argv=None) -> int:
     try:
         from cratekeeper_cue_guess import state_folder
         cache = state_folder() / "beat-this-frames"
-        tracks = [{**t, "grid": args.grid, "cache": cache} for t in marked_tracks(con)[: args.limit]]
+        threads = max(1, (os.cpu_count() or 1) // (args.jobs or os.cpu_count() or 1))
+        tracks = [{**t, "grid": args.grid, "cache": cache, "threads": threads} for t in marked_tracks(con)[: args.limit]]
     finally:
         con.close()
     for t in tracks:
