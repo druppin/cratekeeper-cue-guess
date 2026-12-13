@@ -15,6 +15,19 @@ class Labels(unittest.TestCase):
         self.assertEqual(ranker.drop_cues([1.0, 50.0], BEAT), [1.0, 50.0])  # no pattern: all cues
 
 
+class Folds(unittest.TestCase):
+    def test_artists_together_genres_spread(self):
+        self.assertEqual(ranker.artist_key("Sub Focus feat. Kele"), "sub focus")
+        self.assertEqual(ranker.artist_key("Wilkinson & Sub Focus"), "wilkinson")
+        self.assertEqual(ranker.artist_key("Lynx"), "lynx")  # an "x" inside a name isn't a split
+        tracks = [{"artist": f"artist {i % 40}", "genre": ("dnb, neuro" if i % 4 else "eurodance")} for i in range(200)]
+        fold = ranker.folds(tracks, seed=0)
+        for a in {t["artist"] for t in tracks}:
+            self.assertEqual(len({f for t, f in zip(tracks, fold) if t["artist"] == a}), 1)
+        euro = [f for t, f in zip(tracks, fold) if t["genre"] == "eurodance"]
+        self.assertEqual(sorted(np.bincount(euro, minlength=ranker.FOLDS)), [10] * ranker.FOLDS)
+
+
 class OnSynthetic(unittest.TestCase):
     def test_candidate_at_the_rise_and_ranker_learns_it(self):
         wav = Path(tempfile.mkdtemp()) / "track.wav"

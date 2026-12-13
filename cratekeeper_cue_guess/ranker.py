@@ -14,10 +14,14 @@ Reads only: a copy of mixxxdb.sqlite and your audio files. Writes nothing.
    loudness after vs. before, fit to the track's phrase grid, a big rise 16-32 bars away), and
    from a mel spectrogram and chroma: novelty, timbre change and harmony change across it.
 4. Guess: the 2 top-scored candidates 16+ bars apart, each with a cue 8 bars before it.
-Scored with 5-fold cross-validation by track, averaged over 5 different splits (one split
-alone moves the score by up to 2 points), against the "2 drops" rule on the same tracks.
+Scored with 5-fold cross-validation, averaged over 5 different splits (one split alone moves
+the score by up to 2 points), against the "2 drops" rule on the same tracks. Folds keep each
+artist together (else the model is tested on near-copies of what it trained on: remixes, an
+artist's production template) and get about the same mix of genres; --folds track splits by
+track only, as before 2026-12-13. Also scored per main genre.
 """
 import argparse
+import re
 import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -26,6 +30,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.model_selection import StratifiedGroupKFold
 
 from cratekeeper_cue_guess import baseline as b
 from cratekeeper import db, host
@@ -212,12 +217,39 @@ def pick(t: dict, s: np.ndarray) -> list[float]:
     return sorted(float(t["beats"][i]) for i in found + [max(d - b.PHRASE, 0) for d in found])
 
 
+def artist_key(artist: str | None) -> str:
+    """The main artist, so "A feat. B" and "A & C" fold together.
+    shortcut: a remix credited to its remixer folds apart from the original; match titles too if that matters."""
+    return re.split(r"\s*(?:,|&|\bfeat\b\.?|\bft\b\.?|\bvs\b\.?|\bx\b)\s*", (artist or "").lower().strip())[0]
+
+
+def main_genre(genre: str | None) -> str:
+    return re.split(r"[,;/]", (genre or "").lower())[0].strip() or "(none)"
+
+
+def folds(tracks: list[dict], seed: int, by: str = "artist") -> np.ndarray:
+    """Fold number per track. by artist: each artist in one fold, each fold with about the same mix of main
+    genres (genres with under 2 tracks per fold count as one, "other"). by track: a plain shuffle."""
+    if by == "track":
+        return np.random.default_rng(seed).permutation(len(tracks)) % FOLDS
+    genres = [main_genre(t.get("genre")) for t in tracks]
+    n = Counter(genres)
+    strata = [g if n[g] >= 2 * FOLDS else "other" for g in genres]
+    groups = [artist_key(t.get("artist")) or f"#{i}" for i, t in enumerate(tracks)]  # no artist: a group of its own
+    out = np.zeros(len(tracks), dtype=int)
+    for k, (_, test) in enumerate(StratifiedGroupKFold(FOLDS, shuffle=True, random_state=seed).split(tracks, strata, groups)):
+        out[test] = k
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--db", help="a copy of mixxxdb.sqlite (default: Cratekeeper's newest backup)")
     ap.add_argument("--limit", type=int, help="only the first N marked tracks, for a quick run")
     ap.add_argument("-j", "--jobs", type=int, help="worker processes (default: one per CPU)")
     ap.add_argument("--grid", choices=b.GRIDS, default="mixxx", help="beat grid, as in the baseline (default: Mixxx's BPM)")
+    ap.add_argument("--folds", choices=("artist", "track"), default="artist",
+                    help="artist (default): each artist in one fold, genres spread evenly; track: a plain shuffle")
     args = ap.parse_args(argv)
     cfg = host.load_config()
     path = Path(args.db).expanduser() if args.db else b.newest_backup(cfg)
@@ -233,30 +265,38 @@ def main(argv=None) -> int:
     with ProcessPoolExecutor(args.jobs) as pool:
         results = list(pool.map(prepare, tracks, chunksize=4))
     skips = Counter(r["skip"] for r in results if "skip" in r)
-    done = [r for r in results if "skip" not in r]
+    done = [{**r, "artist": t["artist"], "genre": t["genre"]} for t, r in zip(tracks, results) if "skip" not in r]
     print(f"Analyzed {len(done)}, skipped {sum(skips.values())}" + "".join(f"\n  {n} {why}" for why, n in skips.most_common()))
     if len(done) < FOLDS:
         print(f"Need at least {FOLDS} analyzed tracks to cross-validate")
         return 1
 
-    hits = {"ranker": [0, 0], "2 drops rule": [0, 0]}
+    names = ("ranker", "2 drops rule")
+    hits = np.zeros((len(done), len(names), 2))  # per track: cues hit within a beat, within a bar
     for seed in range(SPLITS):
-        fold = np.random.default_rng(seed).permutation(len(done)) % FOLDS
+        fold = folds(done, seed, args.folds)
         for k in range(FOLDS):
             train = [t for t, f in zip(done, fold) if f != k and len(t["y"])]
             model = fit(np.vstack([t["X"] for t in train]), np.concatenate([t["y"] for t in train]))
-            for t in (t for t, f in zip(done, fold) if f == k):
-                for name, g in (("ranker", pick(t, score(model, t["X"])) if len(t["y"]) else []), ("2 drops rule", t["rule"])):
-                    hits[name][0] += b.matched(g, t["cues"], t["beat"]) / SPLITS
-                    hits[name][1] += b.matched(g, t["cues"], 4 * t["beat"]) / SPLITS
+            for i in np.flatnonzero(fold == k):
+                t = done[i]
+                for j, g in enumerate((pick(t, score(model, t["X"])) if len(t["y"]) else [], t["rule"])):
+                    hits[i, j] += [b.matched(g, t["cues"], t["beat"]) / SPLITS, b.matched(g, t["cues"], 4 * t["beat"]) / SPLITS]
 
     cues = sum(len(t["cues"]) for t in done)
     drops = sum(t["drops"] for t in done)
     print(f"\nYour {cues} hot cues; {drops} of them count as drops (a cue 8 bars before them)")
     print(f"  drops within a beat of a candidate (the most any ranker can find): {b.pct(sum(t['reachable'] for t in done), drops)}")
-    print(f"\n{f'Guesses ({FOLDS}-fold x{SPLITS}, by track)':<30}{'cues hit within 1 beat':>24}{'within 1 bar':>14}")
-    for name, (beat, bar) in hits.items():
-        print(f"{name:<30}{b.pct(beat, cues):>24}{b.pct(bar, cues):>14}")
+    print(f"\n{f'Guesses ({FOLDS}-fold x{SPLITS}, by {args.folds})':<30}{'cues hit within 1 beat':>24}{'within 1 bar':>14}")
+    for j, name in enumerate(names):
+        print(f"{name:<30}{b.pct(hits[:, j, 0].sum(), cues):>24}{b.pct(hits[:, j, 1].sum(), cues):>14}")
+    genres = np.array([main_genre(t["genre"]) for t in done])
+    print(f"\n{'Main genre (10+ tracks)':<30}{'tracks':>7}{'ranker':>9}{'rule':>7}   (cues hit within 1 beat)")
+    for g, n in Counter(genres).most_common():
+        if n < 10:
+            break
+        c = sum(len(t["cues"]) for t, x in zip(done, genres) if x == g)
+        print(f"{g[:30]:<30}{n:>7}{b.pct(hits[genres == g, 0, 0].sum(), c):>9}{b.pct(hits[genres == g, 1, 0].sum(), c):>7}")
     return 0
 
 
