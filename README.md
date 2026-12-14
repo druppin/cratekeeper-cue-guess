@@ -22,13 +22,24 @@ The next `python -m cratekeeper launch` runs it. The commands below are shown wi
    for every track with none: 2 drops, each with a cue 8 bars before it, or on tracks it reads as
    ones you cue at 4 separate points (mostly DnB), 4 drops; on pads 1-4 in time order. It reads a copy of the database and your audio, and writes only
    `<Cratekeeper state_dir>/cue-guess/guesses.json`. Options: `--model` (see "What it learns from"),
-   `--limit N`, `-j N` (default 3), `--db`.
+   `--limit N`, `-j N` (default 3), `--db`, and:
+   - `--grid beat-this-fit`: guess on the fitted Beat This grid (see "Baseline check"; needs
+     `uv sync --extra beats --extra dbn`), and have the mod write that grid too (step 2).
+   - `--redo-review`: guess again the tracks in Cues: review whose 4 guessed cues you haven't
+     touched (still labelled `guess`, still where they were written); the mod moves them.
 2. At the next Cratekeeper launch (Mixxx closed), the mod writes them into Mixxx: hot cues colored
    **blue** (`0x0044FF`) and labelled `guess`, and the track goes into the crate **Cues: review**.
    A track that has any hot cues is never written to, nor is one whose file changed since the
    guess.
    On tracks in Cues: review it also sets Mixxx's **intro end** and **outro start**, where you
    haven't set them (see "Intro and outro" below).
+   A re-guessed track (`--redo-review`) has its 4 cues moved to the new guess, and its intro end
+   and outro start too where they're still at the old guess. A guess made with `--grid
+   beat-this-fit` also writes its **beat grid** (BPM, first beat on a bar start) on tracks in
+   Cues: review whose grid is Mixxx's own analysis, unlocked; then it locks the BPM, so Mixxx's
+   next analysis can't replace it. A grid you locked, or one from djay, is never touched.
+   `cue-guess/gridded.json` lists the grids it wrote, so those locks can be told from yours.
+   For a DnB track Mixxx read at half tempo, that grid is at the real tempo (e.g. 87 -> 174 BPM).
 3. Check the cues (and intro/outro) in Mixxx and fix any that are wrong. Then **remove the track from Cues:
    review**: that's the approval. At the next launch the mod turns its `guess` cues orange
    (`0xFF8000`, your usual color) and clears the label, so blue on a deck always means "not
@@ -51,8 +62,10 @@ dashboard tab still counts the crate's tracks while it's hidden.
    (`cue-guess/written.json`) and never guesses one twice.
 
 Other tools that count tracks with hot cues should skip tracks in Cues: review: their cues
-are guesses until you approve them. The mod claims `Owns(crates={"Cues: review"}, new_cues=True)` in Cratekeeper:
-it can add hot cues only to tracks with none, and change cue colors and labels, never positions.
+are guesses until you approve them. The mod claims `Owns(crates={"Cues: review"}, new_cues=True, tracks=True)`
+in Cratekeeper. `new_cues` lets it add hot cues to tracks with none and change cue colors and labels.
+`tracks` (since 0.4.0, one mod at most) is for moving re-guessed cues and writing grids; it would also
+allow hiding and moving tracks, which the mod never does. Cratekeeper backs up the database first.
 For Cratekeeper to run it, install this package in the environment that runs
 `python -m cratekeeper launch`.
 

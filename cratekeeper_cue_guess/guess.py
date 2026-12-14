@@ -40,10 +40,40 @@ def analyze(track: dict) -> dict:
         mel, chroma = ranker.spectra(track["path"])
     except Exception as e:  # e.g. a format libsndfile can't read
         return {"skip": f"can't decode ({Path(track['path']).suffix or 'no extension'})", "error": str(e)}
-    A = ranker.analysis(total, bass, fps, track["bpm"], mel, chroma)
+    grid = b.beat_grid(track, len(total) / fps)
+    if isinstance(grid, dict):
+        return grid
+    A = ranker.analysis(total, bass, fps, track["bpm"], mel, chroma, grid)
     beats, idx, X = ranker.drop_candidates(A)
     return {"beats": beats / fps, "idx": idx, "X": X, "Xall": markers.all_features(A),
-            "lay": ranker.layout_beats(A), "beat": 60 / track["bpm"], "genre": track.get("genre")}
+            "lay": ranker.layout_beats(A), "beat": 60 / track["bpm"], "genre": track.get("genre"),
+            "grid": grid_entry(*grid)}
+
+
+def grid_entry(times, bar) -> dict | None:
+    """The fitted grid as the mod writes it: BPM, and the first beat (seconds) on a bar start. None: Mixxx's grid."""
+    if times is None or len(times) < 2:
+        return None
+    return {"bpm": round(60 * (len(times) - 1) / (times[-1] - times[0]), 6), "first": round(float(times[bar or 0]), 6)}
+
+
+def untouched_in_review(con, guesses: dict) -> list[dict]:
+    """Tracks in review whose 4 hot cues are still the guess as written (label and place), to guess again;
+    with what the mod checks before moving them ("replaces")."""
+    from cratekeeper_cue_guess import GUESS_LABEL, SAME
+    out = []
+    for tid, path in db.crate_members(con, REVIEW_CRATE).items():
+        g = guesses.get(str(tid))
+        rate, channels = db.audio_format(con, tid)
+        if not g or g["path"] != path or not (rate and channels):
+            continue
+        cues = con.execute("SELECT position, label FROM cues WHERE track_id = ? AND hotcue >= 0 ORDER BY position", (tid,)).fetchall()
+        if len(cues) == 4 == len(g["seconds"]) and all(label == GUESS_LABEL and abs(pos / (rate * channels) - o) <= SAME
+                                                       for (pos, label), o in zip(cues, g["seconds"])):
+            bpm, genre = con.execute("SELECT bpm, genre FROM library WHERE id = ?", (tid,)).fetchone()
+            out.append({"id": tid, "bpm": b.true_bpm(bpm, genre), "genre": genre, "path": path,
+                        "replaces": {k: g.get(k) for k in ("seconds", "intro", "outro")}})
+    return out
 
 
 def in_review_without_markers(con, guesses: dict) -> list[dict]:
@@ -64,6 +94,11 @@ def main(argv=None) -> int:
     ap.add_argument("--db", help="a copy of mixxxdb.sqlite (default: Cratekeeper's newest backup)")
     ap.add_argument("--limit", type=int, help="guess at most N tracks this run")
     ap.add_argument("-j", "--jobs", type=int, default=3, help="worker processes (default 3: each holds a track's audio)")
+    ap.add_argument("--grid", choices=b.GRIDS, default="mixxx",
+                    help="beat grid to guess on (default: Mixxx's BPM); beat-this-fit also has the mod write that grid "
+                         "on tracks in review with an unlocked Mixxx grid (needs the beats and dbn extras)")
+    ap.add_argument("--redo-review", action="store_true",
+                    help="guess again the tracks in review whose guessed cues you haven't touched; the mod moves them")
     ap.add_argument("--model", choices=training.MODES, default="build",
                     help="what to learn from: default = the shipped rows only; build (the default) = "
                          "the shipped rows plus your marked tracks; scratch = your marked tracks only")
@@ -72,20 +107,22 @@ def main(argv=None) -> int:
     path = Path(args.db).expanduser() if args.db else b.newest_backup(cfg)
     if path.resolve() == cfg.mixxx_db.resolve():
         sys.exit("That's Mixxx's live database; pass a copy (Cratekeeper's backups are copies)")
+    setup = b.grid_setup(args.grid, args.jobs) if args.grid != "mixxx" else {}
     folder = state_folder()
     written = set(read_json(folder / "written.json", []))
     guesses = read_json(folder / "guesses.json", {})
     con = db.connect(path)
     try:
-        marked = markers.marked_tracks(con) if args.model != "default" else []
-        todo = [t for t in targets(con, written) if str(t["id"]) not in guesses][: args.limit]
-        redo = in_review_without_markers(con, guesses)
+        marked = [{**t, **setup} for t in markers.marked_tracks(con)] if args.model != "default" else []
+        again = untouched_in_review(con, guesses) if args.redo_review else []
+        todo = [{**t, **setup} for t in ([t for t in targets(con, written) if str(t["id"]) not in guesses] + again)[: args.limit]]
+        redo = [t for t in in_review_without_markers(con, guesses) if t["id"] not in {a["id"] for a in again}]
     finally:
         con.close()
     shipped = training.load() if args.model != "scratch" else None
     print(f"Database: {path}\nTraining on " + " and ".join(
         ([f"the shipped rows ({shipped['tracks']} tracks)"] if shipped else []) + ([f"{len(marked)} marked tracks"] if marked else []))
-        + f", then guessing {len(todo)} tracks" + (f" and the intro/outro of {len(redo)} in review" if redo else ""))
+        + f", then guessing {len(todo)} tracks ({len(again)} again, from review)" + (f" and the intro/outro of {len(redo)} in review" if redo else ""))
     with ProcessPoolExecutor(args.jobs) as pool:
         mine = training.rows([r for r in pool.map(markers.prepare, marked, chunksize=4) if "skip" not in r and len(r["y"])])
         if not mine["tracks"] and not shipped:
@@ -110,7 +147,9 @@ def main(argv=None) -> int:
             continue
         found = markers.pick(marker_models, r["Xall"], r["beats"], seconds)
         guesses[str(t["id"])] = {"path": t["path"], "seconds": [round(s, 4) for s in seconds],
-                                 **{k: round(v, 4) if v is not None else None for k, v in found.items()}}
+                                 **{k: round(v, 4) if v is not None else None for k, v in found.items()},
+                                 **({"grid": r["grid"]} if r["grid"] else {}),
+                                 **({"replaces": t["replaces"]} if "replaces" in t else {})}
     write_json(folder / "guesses.json", guesses)
     if redo:
         print(f"Intro/outro guessed for {redone} tracks already in review")

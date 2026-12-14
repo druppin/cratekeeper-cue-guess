@@ -141,6 +141,54 @@ class Mod(unittest.TestCase):
         self.run_mod()  # approved: labels cleared, so it's yours now
         self.assertEqual([t["id"] for t in baseline.marked_tracks(db.connect(self.db))], [1, 2])
 
+    def guess_entry(self, tid, **extra):
+        data = json.loads((self.state / "guesses.json").read_text())
+        data[str(tid)].update(extra)
+        (self.state / "guesses.json").write_text(json.dumps(data))
+
+    def test_re_guess_moves_untouched_cues_only(self):
+        s = RATE * CH
+        self.run_mod()  # track 2: guessed cues at 10, 20, 60, 70 s, in review
+        old = {"seconds": [10.0, 20.0, 60.0, 70.0]}
+        self.guess_entry(2, seconds=[12.0, 22.0, 62.0, 72.0], replaces=old)
+        done, warnings = self.run_mod()
+        self.assertEqual(warnings, [])
+        self.assertEqual(self.cues(2), [(h, 1, p * s, 0, GUESS_COLOR, GUESS_LABEL) for h, p in enumerate([12, 22, 62, 72])])
+        self.run_mod()  # the cues aren't at the old guess any more: nothing moves twice
+        self.assertEqual([c[2] for c in self.cues(2)], [p * s for p in (12, 22, 62, 72)])
+
+        con = db.connect(self.db, write=True)  # you move one cue: the track is yours, left as it is
+        con.execute("UPDATE cues SET position = ? WHERE track_id = 2 AND hotcue = 0", (13 * s,))
+        con.commit()
+        self.guess_entry(2, seconds=[14.0, 24.0, 64.0, 74.0], replaces={"seconds": [12.0, 22.0, 62.0, 72.0]})
+        self.run_mod()
+        self.assertEqual([c[2] for c in self.cues(2)], [p * s for p in (13, 22, 62, 72)])
+
+    def test_grid_only_over_an_unlocked_mixxx_grid(self):
+        import struct
+        blob = lambda bpm, first: (b"\x0a\x09\x09" + struct.pack("<d", bpm)  # noqa: E731
+                                   + b"\x12" + bytes([len(db._enc_varint(first)) + 1]) + b"\x08" + db._enc_varint(first))
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE library SET beats_version = 'BeatGrid-2.0', beats_sub_version = 'rounding=V4', bpm = 87, "
+                    "bpm_lock = 1, beats = ? WHERE id = 2", (blob(87.0, 1000),))
+        con.commit()
+        con.close()
+        self.guess_entry(2, grid={"bpm": 174.0, "first": 0.5})
+        self.run_mod()  # locked: yours
+        row = lambda: db.connect(self.db).execute("SELECT bpm, bpm_lock, beats, beats_version FROM library WHERE id = 2").fetchone()  # noqa: E731
+        self.assertEqual(row()[0], 87)
+        self.assertFalse((self.state / "gridded.json").exists() and json.loads((self.state / "gridded.json").read_text()))
+
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE library SET bpm_lock = 0 WHERE id = 2")
+        con.commit()
+        con.close()
+        done, warnings = self.run_mod()  # track 2 is in review now: its Mixxx grid is replaced and locked
+        self.assertEqual(warnings, [])
+        bpm, lock, beats, version = row()
+        self.assertEqual((bpm, lock, db.beat_frames(beats, version)), (174.0, 1, [round(0.5 * RATE)]))
+        self.assertEqual(json.loads((self.state / "gridded.json").read_text()), [2])
+
     def test_dry_run_writes_nothing(self):
         before = self.db.read_bytes()
         done, warnings = self.run_mod(dry_run=True)

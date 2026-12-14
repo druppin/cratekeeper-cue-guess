@@ -107,11 +107,14 @@ def prepare(track: dict) -> dict:
     if isinstance(loaded, dict):
         return loaded
     total, bass, fps = loaded
+    grid = b.beat_grid(track, len(total) / fps)  # (None, None): Mixxx's BPM, unless track["grid"] says otherwise
+    if isinstance(grid, dict):
+        return grid
     try:
         mel, chroma = ranker.spectra(track["path"])
     except Exception as e:
         return {"skip": f"can't decode ({Path(track['path']).suffix or 'no extension'})", "error": str(e)}
-    A = ranker.analysis(total, bass, fps, track["bpm"], mel, chroma)
+    A = ranker.analysis(total, bass, fps, track["bpm"], mel, chroma, grid)
     beats, idx, X = ranker.drop_candidates(A)
     beat = 60 / track["bpm"]
     times = beats[idx] / fps
