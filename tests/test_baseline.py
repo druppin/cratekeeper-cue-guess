@@ -88,11 +88,11 @@ class Synthetic(unittest.TestCase):
         beats = np.sort(np.concatenate([np.delete(true, np.arange(101, 160, 2)), [30.33]]))
         downs = true[2::4]
         grid, bar = baseline.fit_grid(beats, downs, 120, 200.5)
-        np.testing.assert_allclose(grid, true[:len(grid)], atol=0.01)
+        np.testing.assert_allclose(grid, true[:len(grid)] + baseline.LAG, atol=0.002)
         self.assertEqual((len(grid), bar), (401, 2))
         # read at half Mixxx's tempo: a beat goes back between each; the bars stay put
         grid, bar = baseline.fit_grid(true[::2], downs, 120, 200.5)
-        np.testing.assert_allclose(grid, true[:len(grid)], atol=0.01)
+        np.testing.assert_allclose(grid, true[:len(grid)] + baseline.LAG, atol=0.002)
         self.assertEqual(bar, 2)
         self.assertIsNone(baseline.fit_grid(true, np.zeros(0), 120, 200.5)[1])
 

@@ -99,8 +99,13 @@ writes nothing. For each marked track (4+ hot cues) with a BPM in Mixxx:
    `uv sync --extra beats`. The first run downloads the model (about 80 MB).
    `--grid beat-this-dbn` keeps only the beats that form a steady pulse (madmom's DBN:
    `uv sync --extra beats --extra dbn`), and `--grid beat-this-fit` fits one straight grid
-   to those, at Mixxx's tempo if they run at half or double it, with phrases starting on bar starts.
-   On 956 tracks (2026-12-12), cues on the phrase grid: Mixxx 40%, beat-this-fit 45%.
+   to those, at Mixxx's tempo if they run at half or double it, with phrases starting on bar starts,
+   shifted 10 ms later (it ran that early against grids you've set).
+   On 956 tracks (2026-12-12), cues on the phrase grid: Mixxx's BPM with kick phase 40%, beat-this-fit 45%.
+   Against the grids stored in Mixxx (2026-12-14, 972 tracks): where you've locked the BPM or the
+   grid came from djay, beat-this-fit has the same tempo on 94-97% of tracks, 8 ms from your beats
+   (median). Where the grid is Mixxx's unlocked first analysis, only 48% of your cues sit on it, and
+   more sit on beat-this-fit than on Mixxx's grid (63% vs 55% within a tenth of a beat).
 2. **Phrase grid:** every 8 bars, at the offset where the track changes the most.
 3. **Change:** how different loudness and bass are in the 8 bars before and after a point.
 4. **Rules, no training:** "top 4" biggest changes, and "start + top 3".
@@ -138,7 +143,9 @@ uv run python -m cratekeeper_cue_guess.ranker             # same --db / --limit 
 
 Learns which rises in a track you cue as drops. Candidates are the beats where loudness and
 bass rise most within 2 bars either side, plus every 8-bar phrase start (the phrase phase is the
-one where the 1-bar change adds up highest). Each gets a few features (how big the rise is over 1
+one where the 1-bar change, the rise, and novelty over 2 and 8 bars add up highest, on a bar start when
+the grid knows them; on 2026-12-14 that put 73% of your cues on it, against 66% for the 1-bar change
+alone and 82% for the best phase per track). Each gets a few features (how big the rise is over 1
 and 8 bars, compared with the track's biggest, where it sits in the track, loudness before and
 after, fit to the phrase grid, whether there's another big rise 16-32 bars away; and from a
 mel spectrogram and chroma, novelty, timbre change and harmony change across it). A
@@ -149,6 +156,9 @@ It's scored with 5-fold cross-validation by track, repeated over 5 different spl
 track is guessed by a model that never saw it, next to the baseline's "2 drops" rule. On the
 library (about 400-430 tracks, 2026-11-14): **55-56%** of hot cues within a beat (64% within a
 bar), against 42% (52%) for the rule. About 81% of drop cues sit within a beat of a candidate.
+With the new phrase phase (972 tracks, folds by artist, 2026-12-14): **59%** within a beat on
+Mixxx's BPM grid (was 56%), **60%** on `--grid beat-this-fit` (was 58%); the 95% range of the
+gain on beat-this-fit is +1.4 to +3.6 points.
 Analysis reads each file twice (once for loudness and bass, once for the mel spectrogram).
 
 Tried and not kept (same tracks, averaged over splits):

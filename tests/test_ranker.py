@@ -15,6 +15,21 @@ class Labels(unittest.TestCase):
         self.assertEqual(ranker.drop_cues([1.0, 50.0], BEAT), [1.0, 50.0])  # no pattern: all cues
 
 
+class PhrasePhase(unittest.TestCase):
+    def test_phrases_start_where_the_sections_change(self):
+        """Sections of 32 beats from beat 12, each a different sound, with a rise into each: phase 12;
+        told bars start on beat 1 (not 12 mod 4 = 0), the best bar start nearest it, 13 or 9."""
+        rng = np.random.default_rng(0)
+        n, start = 320, 12
+        section = (np.arange(n) - start) // 32
+        mel = rng.normal(size=(12, 40))[section % 12] + 0.1 * rng.normal(size=(n, 40))
+        short = np.where((np.arange(n) - start) % 32 == 0, 3.0, 0.0) + 0.1 * rng.normal(size=n)
+        ch = np.abs(short)
+        self.assertEqual(ranker.phrase_phase(ch, short, mel, None), start)
+        self.assertEqual(ranker.phrase_phase(ch, short, mel, 0), start)
+        self.assertIn(ranker.phrase_phase(ch, short, mel, 1), (9, 13))
+
+
 class Folds(unittest.TestCase):
     def test_artists_together_genres_spread(self):
         self.assertEqual(ranker.artist_key("Sub Focus feat. Kele"), "sub focus")

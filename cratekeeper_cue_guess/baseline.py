@@ -51,6 +51,9 @@ RULES = ("top 4", "start + top 3", "2 drops")
 INTRO = 2 * PHRASE  # beats: no drop in the first 16 bars (the first run's earliest drop was ~20 bars in)
 DNB_HALF, DNB_TWO_THIRDS = (80, 95), (105, 125)  # BPM ranges where Mixxx misreads DnB: 67 tracks at 86-88, 17 at 107-117 (2026-11-18)
 GRIDS = ("mixxx", "beat-this", "beat-this-dbn", "beat-this-fit")
+# seconds: the fitted grid runs this much early against grids you've set (locked or from djay): median gap
+# 13 ms -> 8 ms on 821 tracks (2026-12-14). Aligning each track to its onsets instead was worse (16 ms).
+LAG = 0.010
 ON_BEAT = 0.1  # of a beat: how close a cue must be to count as on the grid (~45 ms at 130 BPM)
 
 
@@ -152,6 +155,7 @@ def fit_grid(beats: np.ndarray, downbeats: np.ndarray, bpm: float, duration: flo
     elif abs(ratio - 2) < 0.06:  # double-time read: keep the half of the beats the downbeats fall on
         p *= 2
         t0 += p / 2 * (np.mean(np.round((downbeats - t0) / (p / 2)) % 2) > 0.5) if len(downbeats) else 0
+    t0 += LAG
     grid = t0 + p * np.arange(np.ceil(-t0 / p), (duration - t0) / p)
     # bars: the beat of 4 most downbeats land on (needing them to agree didn't help: 2026-12-12, 956 tracks)
     on = np.round((downbeats - grid[0]) / p).astype(int) % 4 if len(grid) else np.zeros(0, int)
@@ -319,7 +323,8 @@ def analyze(track: dict) -> dict:
 
 def track_key(track: dict) -> str:
     """Changes when anything the result depends on changes."""
-    return json.dumps([track["id"], track["path"], track["bpm"], track["cues"], track.get("grid")])
+    grid = track.get("grid")
+    return json.dumps([track["id"], track["path"], track["bpm"], track["cues"], grid] + ([LAG] if grid == "beat-this-fit" else []))
 
 
 def load_done(path: Path) -> dict[str, dict]:

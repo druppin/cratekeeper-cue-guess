@@ -88,20 +88,41 @@ def per_beat(frames: np.ndarray, beats: np.ndarray) -> np.ndarray:
     return (c[edges[1:]] - c[edges[:-1]]) / np.maximum(edges[1:] - edges[:-1], 1)[:, None]
 
 
+def unit_mel(mel: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Each band z-scored against its own track, and each beat's row of that scaled to length 1."""
+    Z = (mel - mel.mean(axis=0)) / (mel.std(axis=0) + 1e-6)
+    return Z, Z / (np.linalg.norm(Z, axis=1, keepdims=True) + 1e-9)
+
+
+def novelty(U: np.ndarray, i: int, w: int) -> float:
+    """Foote: similar within each side of beat i, unlike across (w beats a side, fewer at the track's edges)."""
+    A, B = U[max(i - w, 0):i], U[i:i + w]
+    return float((A @ A.T).mean() + (B @ B.T).mean() - 2 * (A @ B.T).mean()) if len(A) and len(B) else 0.0
+
+
+def phrase_phase(ch: np.ndarray, short: np.ndarray, mel: np.ndarray, bar: int | None) -> int:
+    """The beat (mod 8 bars) phrases start on: where 1-bar change, the rise, and novelty over 2 and 8 bars
+    are highest on average, each z-scored across the 32 phases and added up; on a bar start if bar is known.
+    Your cues on the picked phase: 73%, vs 66% from the 1-bar change alone; ranker +2.5 points within a beat
+    (95% range +1.4 to +3.6; 972 tracks on beat-this-fit, 2026-12-14). Weighting them by a trained model wasn't better."""
+    _, U = unit_mel(mel)
+    n = len(U)
+    full = lambda w: np.array([novelty(U, i, w) if w <= i <= n - w else 0.0 for i in range(n)])  # noqa: E731
+    rise_up = np.maximum(np.nan_to_num(short, posinf=0, neginf=0), 0)
+    M = np.array([[v[p::b.PHRASE].mean() for p in range(min(b.PHRASE, n))] for v in (ch, full(b.PHRASE), full(8), rise_up)]).T
+    total = ((M - M.mean(axis=0)) / (M.std(axis=0) + 1e-9)).sum(axis=1)
+    return max((p for p in range(len(total)) if bar is None or p % 4 == bar), key=lambda p: total[p], default=0)
+
+
 def spectral(mel: np.ndarray, chroma: np.ndarray, idx: np.ndarray) -> np.ndarray:
     """Per candidate: novelty, timbre change and harmony change across it (each +0.5-1.2 points, 2026-11-14)."""
-    Z = (mel - mel.mean(axis=0)) / (mel.std(axis=0) + 1e-6)  # each band against its own track
-    U = Z / (np.linalg.norm(Z, axis=1, keepdims=True) + 1e-9)
+    Z, U = unit_mel(mel)
     span = lambda A, a, c: A[max(a, 0):min(c, len(A))].mean(axis=0) if min(c, len(A)) > max(a, 0) else np.zeros(A.shape[1])  # noqa: E731
     cos = lambda u, v: float(u @ v / (np.linalg.norm(u) * np.linalg.norm(v) + 1e-9))  # noqa: E731
 
-    def novelty(i, w):  # Foote: similar within each side, unlike across
-        A, B = U[max(i - w, 0):i], U[i:i + w]
-        return float((A @ A.T).mean() + (B @ B.T).mean() - 2 * (A @ B.T).mean()) if len(A) and len(B) else 0.0
-
     rows = []
     for i in idx:
-        row = [novelty(i, b.PHRASE), novelty(i, 8)]
+        row = [novelty(U, i, b.PHRASE), novelty(U, i, 8)]
         for w in (b.PHRASE, 4):
             d = span(Z, i, i + w) - span(Z, i - w, i)
             row += [np.linalg.norm(d)] + [d[k:k + 8].mean() for k in range(0, MELS, 8)]
@@ -113,8 +134,7 @@ def spectral(mel: np.ndarray, chroma: np.ndarray, idx: np.ndarray) -> np.ndarray
 
 def analysis(total, bass, fps: float, bpm: float, mel: np.ndarray, chroma: np.ndarray, grid=(None, None)) -> dict:
     """Everything per beat that features() reads: the beat grid, rises, change, 1-bar peaks, the
-    phrase phase (where the 1-bar change adds up highest: right within a beat on 79% of
-    tracks, 2026-11-13) and the mel spectrum and chroma averaged over each beat.
+    phrase phase (phrase_phase) and the mel spectrum and chroma averaged over each beat.
     grid: (beat times, bar) from baseline.beat_grid; (None, None) is Mixxx's BPM."""
     times, bar = grid
     if times is None:
@@ -128,10 +148,10 @@ def analysis(total, bass, fps: float, bpm: float, mel: np.ndarray, chroma: np.nd
     short = b.rise(total, bass, beats, int(round(period * 4)))
     ch = np.nan_to_num(b.change(total, bass, beats, int(round(period * 4))))
     ok = np.flatnonzero(np.isfinite(long) & np.isfinite(short))
+    mel = per_beat(mel, beats)
     return {"beats": beats, "fps": fps, "width": width, "long": long, "short": short, "ch": ch, "ok": ok,
             "peaks": [i for i in ok if b.sharpen(short, i) == i], "total": total, "bass": bass,
-            "phase": max((p for p in range(b.PHRASE) if bar is None or p % 4 == bar), key=lambda p: ch[p::b.PHRASE].sum()),
-            "mel": per_beat(mel, beats), "chroma": per_beat(chroma, beats)}
+            "phase": phrase_phase(ch, short, mel, bar), "mel": mel, "chroma": per_beat(chroma, beats)}
 
 
 def features(A: dict, idx: np.ndarray) -> np.ndarray:
