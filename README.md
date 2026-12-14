@@ -10,7 +10,7 @@ Needs Mixxx 2.5.6 and [Cratekeeper](https://github.com/druppin/cratekeeper) 0.8.
 environment as Cratekeeper:
 
 ```
-pip install "cratekeeper-cue-guess @ git+https://github.com/druppin/cratekeeper-cue-guess@v0.5.0"
+pip install "cratekeeper-cue-guess @ git+https://github.com/druppin/cratekeeper-cue-guess@v0.5.1"
 ```
 
 The next `python -m cratekeeper launch` runs it. The commands below are shown with
@@ -36,8 +36,11 @@ The next `python -m cratekeeper launch` runs it. The commands below are shown wi
    A re-guessed track (`--redo-review`) has its 4 cues moved to the new guess, and its intro end
    and outro start too where they're still at the old guess. A guess made with `--grid
    beat-this-fit` also writes its **beat grid** (BPM, first beat on a bar start) on tracks in
-   Cues: review whose grid is Mixxx's own analysis, unlocked; then it locks the BPM, so Mixxx's
-   next analysis can't replace it. A grid you locked, or one from djay, is never touched.
+   Cues: review whose grid is Mixxx's own analysis, unlocked and unchanged since the guess; then it
+   locks the BPM, so Mixxx's next analysis can't replace it. A grid you locked, changed, or
+   imported from djay is never touched. These two need Cratekeeper's `tracks` claim, which
+   cratesync holds, so they don't happen at launch: cratesync's `scripts/apply_cue_guess.py` runs
+   them (`apply_review`), Mixxx closed, dry run first.
    `cue-guess/gridded.json` lists the grids it wrote, so those locks can be told from yours.
    For a DnB track Mixxx read at half tempo, that grid is at the real tempo (e.g. 87 -> 174 BPM).
 3. Check the cues (and intro/outro) in Mixxx and fix any that are wrong. Then **remove the track from Cues:
@@ -62,10 +65,10 @@ dashboard tab still counts the crate's tracks while it's hidden.
    (`cue-guess/written.json`) and never guesses one twice.
 
 Other tools that count tracks with hot cues should skip tracks in Cues: review: their cues
-are guesses until you approve them. The mod claims `Owns(crates={"Cues: review"}, new_cues=True, tracks=True)`
+are guesses until you approve them. The mod claims `Owns(crates={"Cues: review"}, new_cues=True)`
 in Cratekeeper. `new_cues` lets it add hot cues to tracks with none and change cue colors and labels.
-`tracks` (since 0.5.0, one mod at most) is for moving re-guessed cues and writing grids; it would also
-allow hiding and moving tracks, which the mod never does. Cratekeeper backs up the database first.
+It doesn't claim `tracks` (one mod at most, and cratesync's): moving cues and writing grids run
+under cratesync's claim instead, as above. (0.5.0 claimed it, and Cratekeeper skipped both mods.)
 For Cratekeeper to run it, install this package in the environment that runs
 `python -m cratekeeper launch`.
 

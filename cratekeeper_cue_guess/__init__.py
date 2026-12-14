@@ -14,11 +14,13 @@
 A track is guessed once: written.json lists every track the mod wrote cues to, so one you
 cleared by hand isn't guessed again. A track that has any hot cues is never written to, with one
 exception: `guess --redo-review` re-guesses tracks in REVIEW_CRATE whose 4 guessed cues you haven't
-touched, and the mod moves those cues (and the intro end and outro start, where still at the old guess).
+touched, and apply_review moves those cues (and the intro end and outro start, where still at the old guess).
 
-With `guess --grid beat-this-fit`, a guess carries its Beat This grid, and the mod writes it on tracks in
-REVIEW_CRATE (and ones it adds there) whose grid is Mixxx's own unlocked analysis: BPM, first beat on a bar
-start, BPM locked. gridded.json lists those tracks, so analysis can tell these locks from yours.
+With `guess --grid beat-this-fit`, a guess carries its Beat This grid, and apply_review writes it on tracks in
+REVIEW_CRATE whose grid is Mixxx's own unlocked analysis and unchanged since the guess: BPM, first beat on a
+bar start, BPM locked. gridded.json lists those tracks, so analysis can tell these locks from yours.
+apply_review needs Cratekeeper's `tracks` claim, which cratesync holds, so cratesync's
+scripts/apply_cue_guess.py runs it; this mod doesn't claim it.
 """
 import json
 import os
@@ -181,10 +183,35 @@ def status(con, folder: Path, parked=()) -> dict:
     }
 
 
+def apply_review(ctx, folder: Path | None = None) -> tuple[int, int]:
+    """The writes that need Cratekeeper's `tracks` claim, which cratesync holds (one mod at most): move re-guessed
+    cues (moves) and write Beat This grids, BPM locked (grid_writes), on tracks in REVIEW_CRATE. Run it inside a
+    session that has that claim: cratesync's scripts/apply_cue_guess.py. Returns (tracks moved, grids written)."""
+    folder = folder or state_folder()
+    guesses = read_json(folder / "guesses.json", {})
+    gridded = set(read_json(folder / "gridded.json", []))
+    con = ctx.con
+    review = set(db.crate_members(con, REVIEW_CRATE))
+    moved, grids = moves(con, guesses, review), grid_writes(con, guesses, review, gridded)
+    if not moved and not grids:
+        return 0, 0
+    with ctx.write():
+        for tid, ops in moved:
+            for what, cid, value in ops:
+                (ctx.set_cue_position if what == "position" else ctx.set_cue_length)(cid, value)
+        for tid, bpm, first in grids:
+            ctx.set_bpm(tid, bpm)
+            beats, = con.execute("SELECT beats FROM library WHERE id = ?", (tid,)).fetchone()
+            ctx.set_beats(tid, db.map_beat_frames(beats, "BeatGrid-2.0", lambda _: first))
+            ctx.set_bpm_lock(tid)  # else Mixxx's next beat analysis may replace it
+    if not ctx.dry_run:
+        write_json(folder / "gridded.json", sorted(gridded | {tid for tid, _, _ in grids}))
+    return len(moved), len(grids)
+
+
 class CueGuess:
-    name, version = "cue-guess", "0.5.0"
-    # tracks: to move re-guessed cues and write Beat This grids (set_bpm, set_beats, set_bpm_lock); nothing else
-    owns = Owns(crates=frozenset({REVIEW_CRATE}), new_cues=True, tracks=True)
+    name, version = "cue-guess", "0.5.1"
+    owns = Owns(crates=frozenset({REVIEW_CRATE}), new_cues=True)  # not `tracks`: cratesync holds it (apply_review)
 
     def __init__(self, folder: Path | None = None):
         self._folder = folder  # tests pass one; otherwise Cratekeeper's state folder
@@ -197,13 +224,9 @@ class CueGuess:
         review = set(db.crate_members(con, REVIEW_CRATE))
         approved = [cue for cue, tid in con.execute(
             "SELECT id, track_id FROM cues WHERE hotcue >= 0 AND label = ?", (GUESS_LABEL,)) if tid not in review]
-        gridded = set(read_json(folder / "gridded.json", []))
         new = writable(con, guesses, written)
-        ours = review | {tid for tid, _ in new}  # never a track you approved
-        markers = marker_writes(con, guesses, ours)
-        moved = moves(con, guesses, review)
-        grids = grid_writes(con, guesses, ours, gridded)
-        if not approved and not new and not markers and not moved and not grids:
+        markers = marker_writes(con, guesses, review | {tid for tid, _ in new})  # never on a track you approved
+        if not approved and not new and not markers:
             return
         with ctx.write():
             for cue in approved:
@@ -213,17 +236,8 @@ class CueGuess:
                 ctx.add_to_crate(REVIEW_CRATE, tid)
             for tid, kind, pos in markers:
                 (ctx.set_intro_end if kind == "intro" else ctx.set_outro_start)(tid, pos)
-            for tid, ops in moved:
-                for what, cid, value in ops:
-                    (ctx.set_cue_position if what == "position" else ctx.set_cue_length)(cid, value)
-            for tid, bpm, first in grids:
-                ctx.set_bpm(tid, bpm)
-                beats, = con.execute("SELECT beats FROM library WHERE id = ?", (tid,)).fetchone()
-                ctx.set_beats(tid, db.map_beat_frames(beats, "BeatGrid-2.0", lambda _: first))
-                ctx.set_bpm_lock(tid)  # else Mixxx's next beat analysis may replace it
         if not ctx.dry_run:
             write_json(folder / "written.json", sorted(written | {tid for tid, _ in new}))
-            write_json(folder / "gridded.json", sorted(gridded | {tid for tid, _, _ in grids}))
 
     def performance_hide(self, con):
         """Cratekeeper's performance mode keeps the review crate out of Mixxx: reviewing is maintenance work."""
