@@ -19,8 +19,8 @@ The next `python -m cratekeeper launch` runs it. The commands below are shown wi
 ## Guessed cues, and approving them
 
 1. `uv run python -m cratekeeper_cue_guess.guess` trains the ranker (below) and guesses 4 hot cues
-   for every track with none: 2 drops, each with a cue 8 bars before it, on pads 1-4 in time
-   order. It reads a copy of the database and your audio, and writes only
+   for every track with none: 2 drops, each with a cue 8 bars before it, or on tracks it reads as
+   ones you cue at 4 separate points (mostly DnB), 4 drops; on pads 1-4 in time order. It reads a copy of the database and your audio, and writes only
    `<Cratekeeper state_dir>/cue-guess/guesses.json`. Options: `--model` (see "What it learns from"),
    `--limit N`, `-j N` (default 3), `--db`.
 2. At the next Cratekeeper launch (Mixxx closed), the mod writes them into Mixxx: hot cues colored
@@ -68,8 +68,8 @@ from" in the dashboard) picks:
   guesses lean further toward your style the more tracks you mark.
 - `scratch`: your marked tracks only. Best once you have a few hundred.
 
-The shipped rows teach the author's pattern (a build cue 8 bars before each drop); the guess is
-always 2 drops with a cue 8 bars before each.
+The shipped rows teach the author's patterns: a build cue 8 bars before each drop on most tracks,
+4 separate drops on about a fifth (mostly DnB). The guess is one or the other, per track.
 
 Rows rather than a fitted model: a pickled scikit-learn model only loads in the version that
 made it, and loading a pickle runs code. Fitting from rows takes seconds. To share your own:
@@ -159,6 +159,15 @@ bar), against 42% (52%) for the rule. About 81% of drop cues sit within a beat o
 With the new phrase phase (972 tracks, folds by artist, 2026-12-14): **59%** within a beat on
 Mixxx's BPM grid (was 56%), **60%** on `--grid beat-this-fit` (was 58%); the 95% range of the
 gain on beat-this-fit is +1.4 to +3.6 points.
+
+Your cue layouts (972 tracks, 2026-12-14): build, drop / build, drop on 63% of tracks; 4 separate
+cues, all 8+ bars apart, on 21% (53% of DnB, 3% of house), where the 2 build guesses can hardly hit.
+A second classifier reads each track (the ranker's top 4 drops, what happens 8 bars before each,
+length, BPM, DnB tag) and guesses 4 drops instead where it expects them to hit more. It trains on
+ranker scores from folds that didn't see the track. **61%** within a beat on Mixxx's BPM grid (was
+59%), **62%** on beat-this-fit (was 60%): +1.7 points on both (95% range +0.9 to +2.5); DnB 52% -> 58%
+and 54% -> 60%. It guesses 4 drops on 20% of tracks. Choosing the pair of drops from the top 4 by how
+alike they sound didn't help (+0.1).
 Analysis reads each file twice (once for loudness and bass, once for the mel spectrogram).
 
 Tried and not kept (same tracks, averaged over splits):

@@ -13,7 +13,8 @@ Reads only: a copy of mixxxdb.sqlite and your audio files. Writes nothing.
 3. Model: gradient boosting on a few features per candidate (rise sizes, place in the track,
    loudness after vs. before, fit to the track's phrase grid, a big rise 16-32 bars away), and
    from a mel spectrogram and chroma: novelty, timbre change and harmony change across it.
-4. Guess: the 2 top-scored candidates 16+ bars apart, each with a cue 8 bars before it.
+4. Guess: the 2 top-scored candidates 16+ bars apart, each with a cue 8 bars before it; or, where a
+   second classifier (LAYOUT_FEATURES) reads the track as one you cue at 4 separate points, the 4 top-scored.
 Scored with 5-fold cross-validation, averaged over 5 different splits (one split alone moves
 the score by up to 2 points), against the "2 drops" rule on the same tracks. Folds keep each
 artist together (else the model is tested on near-copies of what it trained on: remixes, an
@@ -100,6 +101,12 @@ def novelty(U: np.ndarray, i: int, w: int) -> float:
     return float((A @ A.T).mean() + (B @ B.T).mean() - 2 * (A @ B.T).mean()) if len(A) and len(B) else 0.0
 
 
+def beat_novelty(U: np.ndarray, w: int) -> np.ndarray:
+    """novelty() at every beat with a full window either side; 0 where it runs past the track's edge."""
+    n = len(U)
+    return np.array([novelty(U, i, w) if w <= i <= n - w else 0.0 for i in range(n)])
+
+
 def phrase_phase(ch: np.ndarray, short: np.ndarray, mel: np.ndarray, bar: int | None) -> int:
     """The beat (mod 8 bars) phrases start on: where 1-bar change, the rise, and novelty over 2 and 8 bars
     are highest on average, each z-scored across the 32 phases and added up; on a bar start if bar is known.
@@ -107,9 +114,9 @@ def phrase_phase(ch: np.ndarray, short: np.ndarray, mel: np.ndarray, bar: int | 
     (95% range +1.4 to +3.6; 972 tracks on beat-this-fit, 2026-12-14). Weighting them by a trained model wasn't better."""
     _, U = unit_mel(mel)
     n = len(U)
-    full = lambda w: np.array([novelty(U, i, w) if w <= i <= n - w else 0.0 for i in range(n)])  # noqa: E731
     rise_up = np.maximum(np.nan_to_num(short, posinf=0, neginf=0), 0)
-    M = np.array([[v[p::b.PHRASE].mean() for p in range(min(b.PHRASE, n))] for v in (ch, full(b.PHRASE), full(8), rise_up)]).T
+    M = np.array([[v[p::b.PHRASE].mean() for p in range(min(b.PHRASE, n))]
+                  for v in (ch, beat_novelty(U, b.PHRASE), beat_novelty(U, 8), rise_up)]).T
     total = ((M - M.mean(axis=0)) / (M.std(axis=0) + 1e-9)).sum(axis=1)
     return max((p for p in range(len(total)) if bar is None or p % 4 == bar), key=lambda p: total[p], default=0)
 
@@ -151,7 +158,8 @@ def analysis(total, bass, fps: float, bpm: float, mel: np.ndarray, chroma: np.nd
     mel = per_beat(mel, beats)
     return {"beats": beats, "fps": fps, "width": width, "long": long, "short": short, "ch": ch, "ok": ok,
             "peaks": [i for i in ok if b.sharpen(short, i) == i], "total": total, "bass": bass,
-            "phase": phrase_phase(ch, short, mel, bar), "mel": mel, "chroma": per_beat(chroma, beats)}
+            "phase": phrase_phase(ch, short, mel, bar), "mel": mel, "chroma": per_beat(chroma, beats),
+            "nov8": beat_novelty(unit_mel(mel)[1], b.PHRASE)}
 
 
 def features(A: dict, idx: np.ndarray) -> np.ndarray:
@@ -209,14 +217,15 @@ def prepare(track: dict) -> dict:
         mel, chroma = spectra(track["path"])
     except Exception as e:
         return {"skip": f"can't decode ({Path(track['path']).suffix or 'no extension'})", "error": str(e)}
-    beats, idx, X = candidates(total, bass, fps, track["bpm"], mel, chroma, grid)
+    A = analysis(total, bass, fps, track["bpm"], mel, chroma, grid)
+    beats, idx, X = drop_candidates(A)
     beat = 60 / track["bpm"]
     times = beats[idx] / fps
     labels = drop_cues(track["cues"], beat)
     y = np.array([any(abs(t - c) <= beat for c in labels) for t in times], dtype=float)
     rule = b.guess(total, bass, fps, track["bpm"], *grid)["2 drops"]
     return {"X": X, "y": y, "idx": idx, "beats": beats / fps, "cues": track["cues"], "beat": beat,
-            "rule": rule, "reachable": sum(any(abs(t - c) <= beat for t in times) for c in labels), "drops": len(labels)}
+            "lay": layout_beats(A), "genre": track.get("genre"), "rule": rule, "reachable": sum(any(abs(t - c) <= beat for t in times) for c in labels), "drops": len(labels)}
 
 
 def fit(X: np.ndarray, y: np.ndarray):
@@ -228,13 +237,80 @@ def score(model, X: np.ndarray) -> np.ndarray:
     return model.predict_proba(X)[:, 1]
 
 
-def pick(t: dict, s: np.ndarray) -> list[float]:
-    """The 2 best-scored candidates 16+ bars apart, each with a cue 8 bars before it, in seconds."""
-    r = np.full(len(t["beats"]), -np.inf)
-    r[t["idx"]] = s
-    found = b.drops(r, 2) if len(t["idx"]) else []
-    found = [d for d in found if np.isfinite(r[d])]
-    return sorted(float(t["beats"][i]) for i in found + [max(d - b.PHRASE, 0) for d in found])
+def top_drops(n: int, idx: np.ndarray, s: np.ndarray, k: int) -> tuple[list[int], np.ndarray]:
+    """The k best-scored candidates 16+ bars apart (beat indices), and every beat's score (-inf off the candidates)."""
+    r = np.full(n, -np.inf)
+    r[idx] = s
+    return ([d for d in b.drops(r, k) if np.isfinite(r[d])] if len(idx) else []), r
+
+
+def pick(t: dict, s: np.ndarray, four: bool = False) -> list[float]:
+    """The 2 best-scored candidates 16+ bars apart, each with a cue 8 bars before it, in seconds;
+    four: the 4 best instead, no build cues (your layout on 21% of tracks, mostly DnB: see LAYOUT)."""
+    found, _ = top_drops(len(t["beats"]), t["idx"], s, 4 if four else 2)
+    return sorted(float(t["beats"][i]) for i in found + ([] if four else [max(d - b.PHRASE, 0) for d in found]))
+
+
+# Your cue layouts (972 tracks, 2026-12-14): build, drop / build, drop on 63%; 4 separate cues 8+ bars apart
+# on 21% (53% of DnB, 3% of house). A classifier on these per-track features picks 4 drops or the template:
+# +2.0 points within a beat (95% range +1.3 to +2.8), DnB 55% -> 63%. A genre rule alone: +0.4 (noise).
+LAYOUT_FEATURES = ("track length (bars)", "BPM", "DnB tag",
+                   *(f"drop {k}: {n}" for k in range(1, 5) for n in ("score", "place in track", "8-bar rise 8 bars before",
+                                                                     "novelty 8 bars before", "1-bar change 8 bars before",
+                                                                     "1-bar rise 8 bars before")),
+                   "closest top drops apart (phrases)", "candidates scored over 0.5")
+
+
+def layout_beats(A: dict) -> np.ndarray:
+    """Per beat, what layout_row reads 8 bars before each top drop."""
+    return np.column_stack([A["long"], A["nov8"], A["ch"], A["short"]])
+
+
+def layout_row(t: dict, s: np.ndarray) -> np.ndarray:
+    """One row of LAYOUT_FEATURES for a prepared track (t: beats, idx, beat, genre, lay) and its candidates' scores."""
+    lay = t["lay"]
+    n = len(lay)
+    top, r = top_drops(n, t["idx"], s, 4)
+    f = [n / 4, 60 / t["beat"], float("dnb" in (t.get("genre") or "").lower())]
+    for d in top + [None] * (4 - len(top)):
+        if d is None:
+            f += [np.nan] * 6
+            continue
+        pre = max(d - b.PHRASE, 0)
+        f += [r[d], d / n, np.nan_to_num(lay[pre, 0], neginf=-5), lay[pre, 1], lay[pre, 2], np.nan_to_num(lay[pre, 3], neginf=-5)]
+    apart = [abs(x - y) / b.PHRASE for i, x in enumerate(top) for y in top[i + 1:]]
+    return np.array(f + [min(apart) if apart else np.nan, float(np.sum(r > 0.5))])
+
+
+def layout_rows(tracks: list[dict], folds: int = 3, seed: int = 0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Rows to learn the layout from: each track's LAYOUT_FEATURES under a ranker that didn't train on it, whether
+    4 drops hit more of your cues than the template, and by how much (the sample weight)."""
+    tracks = [t for t in tracks if len(t["y"])]
+    F, y, w = [np.zeros((0, len(LAYOUT_FEATURES)))], [np.zeros(0)], [np.zeros(0)]
+    if len(tracks) < folds:
+        return F[0], y[0], w[0]
+    fold = np.random.default_rng(seed).permutation(len(tracks)) % folds
+    for k in range(folds):
+        model = fit(np.vstack([t["X"] for t, f in zip(tracks, fold) if f != k]),
+                    np.concatenate([t["y"] for t, f in zip(tracks, fold) if f != k]))
+        for t in (t for t, f in zip(tracks, fold) if f == k):
+            s = score(model, t["X"])
+            hit, hit4 = (b.matched(pick(t, s, four), t["cues"], t["beat"]) for four in (False, True))
+            F.append(layout_row(t, s)[None])
+            y.append([float(hit4 > hit)])
+            w.append([abs(hit4 - hit) + 1e-3])
+    return np.vstack(F), np.concatenate(y), np.concatenate(w)
+
+
+def fit_layout(F: np.ndarray, y: np.ndarray, w: np.ndarray):
+    """The layout classifier, or None when there's nothing to learn (always the template)."""
+    if not 0 < y.sum() < len(y):
+        return None
+    return HistGradientBoostingClassifier(max_iter=150, learning_rate=0.05, max_leaf_nodes=7, random_state=0).fit(F, y, sample_weight=w)
+
+
+def four_drops(model, t: dict, s: np.ndarray) -> bool:
+    return model is not None and len(t["idx"]) > 0 and model.predict_proba(layout_row(t, s)[None])[0, 1] > 0.5
 
 
 def artist_key(artist: str | None) -> str:
@@ -291,16 +367,22 @@ def main(argv=None) -> int:
         print(f"Need at least {FOLDS} analyzed tracks to cross-validate")
         return 1
 
-    names = ("ranker", "2 drops rule")
+    names = ("ranker + layout choice", "ranker, always 2 drops", "2 drops rule")
     hits = np.zeros((len(done), len(names), 2))  # per track: cues hit within a beat, within a bar
+    fours = 0
     for seed in range(SPLITS):
         fold = folds(done, seed, args.folds)
         for k in range(FOLDS):
             train = [t for t, f in zip(done, fold) if f != k and len(t["y"])]
             model = fit(np.vstack([t["X"] for t in train]), np.concatenate([t["y"] for t in train]))
+            layout = fit_layout(*layout_rows(train, seed=seed))
             for i in np.flatnonzero(fold == k):
                 t = done[i]
-                for j, g in enumerate((pick(t, score(model, t["X"])) if len(t["y"]) else [], t["rule"])):
+                s = score(model, t["X"]) if len(t["y"]) else None
+                four = s is not None and four_drops(layout, t, s)
+                fours += four
+                guesses = (pick(t, s, four) if s is not None else [], pick(t, s) if s is not None else [], t["rule"])
+                for j, g in enumerate(guesses):
                     hits[i, j] += [b.matched(g, t["cues"], t["beat"]) / SPLITS, b.matched(g, t["cues"], 4 * t["beat"]) / SPLITS]
 
     cues = sum(len(t["cues"]) for t in done)
@@ -310,13 +392,20 @@ def main(argv=None) -> int:
     print(f"\n{f'Guesses ({FOLDS}-fold x{SPLITS}, by {args.folds})':<30}{'cues hit within 1 beat':>24}{'within 1 bar':>14}")
     for j, name in enumerate(names):
         print(f"{name:<30}{b.pct(hits[:, j, 0].sum(), cues):>24}{b.pct(hits[:, j, 1].sum(), cues):>14}")
+    print(f"  the layout choice guessed 4 drops on {b.pct(fours, len(done) * SPLITS)} of tracks")
+    gain = hits[:, 0, 0] - hits[:, 1, 0]
+    n_cues = np.array([len(t["cues"]) for t in done])
+    rng = np.random.default_rng(0)
+    boot = [gain[s].sum() / n_cues[s].sum() * 100 for s in (rng.integers(0, len(done), len(done)) for _ in range(2000))]
+    print(f"  layout choice vs always 2 drops: {gain.sum() / cues * 100:+.1f} points within a beat "
+          f"(95% range {np.percentile(boot, 2.5):+.1f} to {np.percentile(boot, 97.5):+.1f}, bootstrap over tracks)")
     genres = np.array([main_genre(t["genre"]) for t in done])
-    print(f"\n{'Main genre (10+ tracks)':<30}{'tracks':>7}{'ranker':>9}{'rule':>7}   (cues hit within 1 beat)")
+    print(f"\n{'Main genre (10+ tracks)':<30}{'tracks':>7}{'layout':>9}{'2 drops':>9}{'rule':>7}   (cues hit within 1 beat)")
     for g, n in Counter(genres).most_common():
         if n < 10:
             break
         c = sum(len(t["cues"]) for t, x in zip(done, genres) if x == g)
-        print(f"{g[:30]:<30}{n:>7}{b.pct(hits[genres == g, 0, 0].sum(), c):>9}{b.pct(hits[genres == g, 1, 0].sum(), c):>7}")
+        print(f"{g[:30]:<30}{n:>7}" + "".join(f"{b.pct(hits[genres == g, j, 0].sum(), c):>{w}}" for j, w in ((0, 9), (1, 9), (2, 7))))
     return 0
 
 

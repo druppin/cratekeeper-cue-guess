@@ -30,6 +30,31 @@ class PhrasePhase(unittest.TestCase):
         self.assertIn(ranker.phrase_phase(ch, short, mel, 1), (9, 13))
 
 
+class Layout(unittest.TestCase):
+    def track(self, genre):
+        n = 400
+        rng = np.random.default_rng(0)
+        return {"beats": np.arange(n) * BEAT, "idx": np.array([80, 100, 160, 240, 320]), "beat": BEAT, "genre": genre,
+                "lay": rng.normal(size=(n, 4))}
+
+    def test_four_drops_and_the_template(self):
+        t = self.track("house")
+        s = np.array([0.9, 0.8, 0.7, 0.6, 0.5])  # beat 100 is within 16 bars of 80: never both
+        self.assertEqual(ranker.pick(t, s), sorted(t["beats"][[80, 80 - 32, 160, 160 - 32]].tolist()))
+        self.assertEqual(ranker.pick(t, s, four=True), t["beats"][[80, 160, 240, 320]].tolist())
+
+    def test_classifier_learns_when_4_drops_win(self):
+        s = np.array([0.9, 0.8, 0.7, 0.6, 0.5])
+        row = ranker.layout_row(self.track("dnb"), s)
+        self.assertEqual(row.shape, (len(ranker.LAYOUT_FEATURES),))
+        self.assertIsNone(ranker.fit_layout(np.vstack([row] * 4), np.zeros(4), np.ones(4)))  # nothing to learn
+        rows = np.vstack([ranker.layout_row(self.track(g), s) for g in ("dnb", "house")] * 30)  # 20+ rows a leaf
+        model = ranker.fit_layout(rows, np.tile([1.0, 0.0], 30), np.ones(60))
+        self.assertTrue(ranker.four_drops(model, self.track("dnb"), s))
+        self.assertFalse(ranker.four_drops(model, self.track("house"), s))
+        self.assertFalse(ranker.four_drops(None, self.track("dnb"), s))
+
+
 class Folds(unittest.TestCase):
     def test_artists_together_genres_spread(self):
         self.assertEqual(ranker.artist_key("Sub Focus feat. Kele"), "sub focus")

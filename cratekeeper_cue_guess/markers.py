@@ -118,6 +118,7 @@ def prepare(track: dict) -> dict:
     labels = ranker.drop_cues(track["cues"], beat)
     return {"X": X, "y": np.array([any(abs(t - c) <= beat for c in labels) for t in times], dtype=float),
             "idx": idx, "beats": beats / fps, "cues": track["cues"], "beat": beat, "Xall": all_features(A),
+            "lay": ranker.layout_beats(A), "genre": track.get("genre"),
             "intro": track.get("intro"), "outro": track.get("outro")}
 
 
