@@ -48,7 +48,8 @@ def analyze(track: dict) -> dict:
     A = ranker.analysis(total, bass, fps, bpm, mel, chroma, grid)
     beats, idx, X = ranker.drop_candidates(A)
     return {"beats": beats / fps, "idx": idx, "X": X, "Xall": markers.all_features(A),
-            "lay": ranker.layout_beats(A), "beat": 60 / bpm, "genre": track.get("genre"), "grid": entry}
+            "lay": ranker.layout_beats(A), "beat": 60 / bpm, "genre": track.get("genre"), "grid": entry,
+            "unsteady": track.get("grid") == "beat-this-fit" and grid[0] is None}  # fit_grid: tempo changes or file skips
 
 
 def grid_entry(times, bar) -> dict | None:
@@ -152,11 +153,16 @@ def main(argv=None) -> int:
         guesses[str(t["id"])] = {"path": t["path"], "seconds": [round(s, 4) for s in seconds],
                                  **{k: round(v, 4) if v is not None else None for k, v in found.items()},
                                  **({"grid": r["grid"], "was": t["was"]} if r["grid"] and t["was"] else {}),
+                                 **({"unsteady": True} if r.get("unsteady") else {}),
                                  **({"replaces": t["replaces"]} if "replaces" in t else {})}
     write_json(folder / "guesses.json", guesses)
     if redo:
         print(f"Intro/outro guessed for {redone} tracks already in review")
     done = len(todo) - sum(skips.values())
+    unsteady = [t["path"] for t, r in zip(todo, results) if r.get("unsteady")]
+    if unsteady:
+        print(f"No Beat This grid for {len(unsteady)} tracks whose beats don't sit on a straight grid "
+              "(a tempo that changes, or a file that skips: worth a listen):" + "".join(f"\n  {p}" for p in unsteady))
     print(f"Guessed {done}, skipped {sum(skips.values())}" + "".join(f"\n  {n} {why}" for why, n in skips.most_common()))
     print(f"{len(guesses)} guesses wait in {folder / 'guesses.json'}; the next Cratekeeper launch writes them into Mixxx")
     return 0

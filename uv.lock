@@ -137,12 +137,12 @@ wheels = [
 
 [[package]]
 name = "cratekeeper"
-version = "0.8.0"
-source = { git = "https://github.com/druppin/cratekeeper?rev=v0.8.0#b83ea81e458410ffe7048de1f7de8ff8b8792446" }
+version = "0.13.0"
+source = { git = "https://github.com/druppin/cratekeeper?rev=v0.13.0#710c69e372831f8f2d480a497a909d04dc9dbd4a" }
 
 [[package]]
 name = "cratekeeper-cue-guess"
-version = "0.5.1"
+version = "0.6.0"
 source = { editable = "." }
 dependencies = [
     { name = "cratekeeper" },
@@ -167,7 +167,7 @@ dbn = [
 [package.metadata]
 requires-dist = [
     { name = "beat-this", marker = "extra == 'beats'", specifier = ">=1.1.0" },
-    { name = "cratekeeper", git = "https://github.com/druppin/cratekeeper?rev=v0.8.0" },
+    { name = "cratekeeper", git = "https://github.com/druppin/cratekeeper?rev=v0.13.0" },
     { name = "madmom", marker = "extra == 'dbn'", git = "https://github.com/CPJKU/madmom?rev=27f032e8947204902c675e5e341a3faf5dc86dae" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "scikit-learn", specifier = ">=1.9.1" },

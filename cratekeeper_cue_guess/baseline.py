@@ -56,7 +56,10 @@ DNB_HALF, DNB_TWO_THIRDS = (80, 95), (105, 125)  # BPM ranges where Mixxx misrea
 GRIDS = ("mixxx", "beat-this", "beat-this-dbn", "beat-this-fit")
 # seconds: the fitted grid runs this much early against grids you've set (locked or from djay): median gap
 # 13 ms -> 8 ms on 821 tracks (2026-12-14). Aligning each track to its onsets instead was worse (16 ms).
-LAG = 0.010
+LAG = 0.010  # still right after whole_bpm: signed median -0.8 ms on 840 tracks (2026-12-14)
+# share of Beat This's beats within 0.1 beat of the fitted grid, under which it isn't written: 4.4% of your
+# tracks; 62% of those are 40+ ms off your grid, against 9% overall (840 tracks, 2026-12-14)
+STEADY = 0.7
 ON_BEAT = 0.1  # of a beat: how close a cue must be to count as on the grid (~45 ms at 130 BPM)
 
 
@@ -140,11 +143,23 @@ def frames_to_beats(beat: np.ndarray, down: np.ndarray, how: str = "minimal") ->
     return np.asarray(beats, dtype=float), np.asarray(downbeats, dtype=float)
 
 
-def fit_grid(beats: np.ndarray, downbeats: np.ndarray, bpm: float, duration: float) -> tuple[np.ndarray, int | None]:
+def whole_bpm(fit: float, mixxx: float) -> float | None:
+    """The whole BPM a fitted tempo stands for: Mixxx's (or its x2, x1.5, x1/2) when whole and within 1%,
+    else the nearest whole one within 0.15; None when neither (e.g. 87.5)."""
+    for k in (1, 2, 1.5, 0.5):
+        c = mixxx * k
+        if abs(c - round(c)) < 0.05 and abs(c / fit - 1) < 0.01:
+            return float(round(c))
+    return float(round(fit)) if abs(fit - round(fit)) < 0.15 else None
+
+
+def fit_grid(beats: np.ndarray, downbeats: np.ndarray, bpm: float, duration: float) -> tuple[np.ndarray | None, int | None]:
     """A straight grid (beat times, seconds) fitted to the beats that sit on it, so half-time sections and
     stray beats don't shift the beat count; at Mixxx's tempo if the beats run at half or double it (but DnB
-    heard at DNB_HEARD BPM keeps that tempo: Mixxx read it at half).
-    Also which grid beat (index mod 4) starts a bar, or None without downbeats."""
+    heard at DNB_HEARD BPM keeps that tempo: Mixxx read it at half); at a whole BPM where it stands for one
+    (whole_bpm). Also which grid beat (index mod 4) starts a bar, or None without downbeats.
+    (None, None) when under STEADY of the beats sit on any straight grid: a tempo that changes, or a file that
+    skips; then the caller keeps Mixxx's grid."""
     iv = np.diff(beats)
     p = float(np.median(iv))
     p = float(iv[np.abs(iv / p - 1) < 0.15].mean())  # 50 fps steps average out over hundreds of beats
@@ -153,12 +168,20 @@ def fit_grid(beats: np.ndarray, downbeats: np.ndarray, bpm: float, duration: flo
         n = np.round((beats - t0) / p)
         ok = np.abs(beats - (t0 + n * p)) < 0.15 * p
         p, t0 = np.polyfit(n[ok], beats[ok], 1)
+    if np.mean(np.abs(beats - (t0 + np.round((beats - t0) / p) * p)) < 0.1 * p) < STEADY:
+        return None, None
     ratio = 60 / p / bpm
     if abs(ratio - 0.5) < 0.03:  # half-time read: put a beat between each
         p /= 2
     elif abs(ratio - 2) < 0.06 and not DNB_HEARD[0] <= 60 / p <= DNB_HEARD[1]:  # double-time read: keep the half of the beats the downbeats fall on
         p *= 2
         t0 += p / 2 * (np.mean(np.round((downbeats - t0) / (p / 2)) % 2) > 0.5) if len(downbeats) else 0
+    if whole := whole_bpm(60 / p, bpm):  # 73% -> 89% of fitted BPMs equal yours; drift at the end 10.7 -> 8.1 ms
+        p = 60 / whole
+        for _ in range(3):  # the phase again at that tempo, from the beats on the grid chosen above
+            n = np.round((beats - t0) / p)
+            ok = np.abs(beats - (t0 + n * p)) < 0.15 * p
+            t0 = float(np.mean(beats[ok] - n[ok] * p)) if ok.any() else t0
     t0 += LAG
     grid = t0 + p * np.arange(np.ceil(-t0 / p), (duration - t0) / p)
     # bars: the beat of 4 most downbeats land on (needing them to agree didn't help: 2026-12-12, 956 tracks)

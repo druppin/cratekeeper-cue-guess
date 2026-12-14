@@ -43,20 +43,12 @@ class Mod(unittest.TestCase):
                         dry_run=dry_run, when="before")
 
     def run_both(self):
-        """The mod, then apply_review under the `tracks` claim, as cratesync's scripts/apply_cue_guess.py runs it."""
-        from cratekeeper_cue_guess import apply_review
-        state = self.state
-
-        class Apply:
-            name, version, owns = "apply", "0", mods.Owns(tracks=True)
-
-            def session(self, ctx):
-                apply_review(ctx, state)
-        self.run_mod()
-        return mods.run(self.db, [Apply()], self.tmp / "bk", self.tmp / "actions.log", dry_run=False, when="before")
+        """The mod: since 0.6.0 it moves cues and writes grids itself (Cratekeeper's crate_tracks)."""
+        return self.run_mod()
 
     def test_the_mod_does_not_claim_tracks(self):
         self.assertFalse(CueGuess.owns.tracks)  # cratesync holds it: one mod at most
+        self.assertTrue(CueGuess.owns.crate_tracks)  # its own crate's tracks only, beside cratesync
 
     def cues(self, tid):
         con = db.connect(self.db)
@@ -209,7 +201,22 @@ class Mod(unittest.TestCase):
         self.assertEqual(warnings, [])
         bpm, lock, beats, version = row()
         self.assertEqual((bpm, lock, db.beat_frames(beats, version)), (174.0, 1, [round(0.5 * RATE)]))
-        self.assertEqual(json.loads((self.state / "gridded.json").read_text()), [2])
+        self.assertEqual(json.loads((self.state / "gridded.json").read_text()), {"2": {"bpm": 174.0, "first": round(0.5 * RATE)}})
+
+        # a better guess later (whole BPM): the mod leaves its own locked grid; a session with `tracks` refreshes it
+        self.guess_entry(2, grid={"bpm": 175.0, "first": 0.5}, was={"bpm": 174.0, "first": round(0.5 * RATE)})
+        self.run_mod()
+        self.assertEqual(row()[0], 174)
+        from cratekeeper_cue_guess import apply_review
+        state = self.state
+
+        class Refresh:
+            name, version, owns = "cs", "0", mods.Owns(tracks=True)
+
+            def session(self, ctx):
+                apply_review(ctx, state, own_locked=True)
+        mods.run(self.db, [Refresh()], self.tmp / "bk", self.tmp / "actions.log", dry_run=False, when="before")
+        self.assertEqual((row()[0], row()[1]), (175.0, 1))
 
     def test_dry_run_writes_nothing(self):
         before = self.db.read_bytes()

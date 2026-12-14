@@ -5,12 +5,12 @@ hot cues, based on the hot cues you've already set.
 
 Status: **writes guessed hot cues for you to review** (2026-11-14).
 
-Needs Mixxx 2.5.6 and [Cratekeeper](https://github.com/druppin/cratekeeper) 0.8.0, on Linux
+Needs Mixxx 2.5.6 and [Cratekeeper](https://github.com/druppin/cratekeeper) 0.13.0, on Linux
 (Cratekeeper's macOS and Windows support is still being tested). Install it into the same
 environment as Cratekeeper:
 
 ```
-pip install "cratekeeper-cue-guess @ git+https://github.com/druppin/cratekeeper-cue-guess@v0.5.1"
+pip install "cratekeeper-cue-guess @ git+https://github.com/druppin/cratekeeper-cue-guess@v0.6.0"
 ```
 
 The next `python -m cratekeeper launch` runs it. The commands below are shown with
@@ -38,9 +38,12 @@ The next `python -m cratekeeper launch` runs it. The commands below are shown wi
    beat-this-fit` also writes its **beat grid** (BPM, first beat on a bar start) on tracks in
    Cues: review whose grid is Mixxx's own analysis, unlocked and unchanged since the guess; then it
    locks the BPM, so Mixxx's next analysis can't replace it. A grid you locked, changed, or
-   imported from djay is never touched. These two need Cratekeeper's `tracks` claim, which
-   cratesync holds, so they don't happen at launch: cratesync's `scripts/apply_cue_guess.py` runs
-   them (`apply_review`), Mixxx closed, dry run first.
+   imported from djay is never touched. A grid is fitted at a whole BPM where it stands for one
+   (Mixxx's when close), and isn't written at all when Beat This's beats don't sit on a straight
+   grid: a tempo that changes, or a file that skips (the guess lists those, worth a listen). Since
+   0.6.0 (Cratekeeper 0.13.0) the mod does both at launch, with Cratekeeper's `crate_tracks`: only
+   on tracks in Cues: review, never over a locked BPM. Refreshing a grid it wrote and locked
+   earlier, that you haven't changed since, needs cratesync's `scripts/apply_cue_guess.py`.
    `cue-guess/gridded.json` lists the grids it wrote, so those locks can be told from yours.
    For a DnB track Mixxx read at half tempo, that grid is at the real tempo (e.g. 87 -> 174 BPM).
 3. Check the cues (and intro/outro) in Mixxx and fix any that are wrong. Then **remove the track from Cues:
@@ -65,10 +68,11 @@ dashboard tab still counts the crate's tracks while it's hidden.
    (`cue-guess/written.json`) and never guesses one twice.
 
 Other tools that count tracks with hot cues should skip tracks in Cues: review: their cues
-are guesses until you approve them. The mod claims `Owns(crates={"Cues: review"}, new_cues=True)`
+are guesses until you approve them. The mod claims `Owns(crates={"Cues: review"}, new_cues=True, crate_tracks=True)`
 in Cratekeeper. `new_cues` lets it add hot cues to tracks with none and change cue colors and labels.
-It doesn't claim `tracks` (one mod at most, and cratesync's): moving cues and writing grids run
-under cratesync's claim instead, as above. (0.5.0 claimed it, and Cratekeeper skipped both mods.)
+It doesn't claim `tracks` (one mod at most, and cratesync's: 0.5.0 claimed it, and Cratekeeper
+skipped both mods). `crate_tracks` (Cratekeeper 0.13.0, any number of mods) covers what it needs:
+moving cues and writing grids, on tracks in its own crate, never over a locked BPM.
 For Cratekeeper to run it, install this package in the environment that runs
 `python -m cratekeeper launch`.
 

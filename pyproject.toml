@@ -1,12 +1,12 @@
 [project]
 name = "cratekeeper-cue-guess"
-version = "0.5.1"
+version = "0.6.0"
 description = "A Cratekeeper mod that guesses where you'd put hot cues, from the ones you've already set"
 license = "GPL-2.0-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
-    "cratekeeper @ git+https://github.com/druppin/cratekeeper@v0.8.0",
+    "cratekeeper @ git+https://github.com/druppin/cratekeeper@v0.13.0",
     "numpy>=1.26",
     "scikit-learn>=1.9.1",
     "soundfile>=0.12",

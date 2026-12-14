@@ -99,6 +99,16 @@ class Synthetic(unittest.TestCase):
         dnb = 0.1 + 60 / 174 * np.arange(1000)
         self.assertAlmostEqual(60 / np.median(np.diff(baseline.fit_grid(dnb, dnb[::4], 87, 340)[0])), 174, places=1)
         self.assertAlmostEqual(60 / np.median(np.diff(baseline.fit_grid(true, true[::4], 60, 200.5)[0])), 60, places=1)
+        # a fitted tempo a hair off a whole BPM is that BPM, Mixxx's when it's whole and close (Riddims: 175.58 -> 175)
+        self.assertEqual(baseline.whole_bpm(175.58, 175.0), 175)
+        self.assertEqual(baseline.whole_bpm(174.69, 87.5), 175)  # Mixxx's half-tempo read, doubled
+        self.assertEqual(baseline.whole_bpm(128.06, 127.4), 128)  # Mixxx not whole: the nearest whole
+        self.assertIsNone(baseline.whole_bpm(104.51, 104.58))  # neither: kept as fitted
+        drifted = 0.3 + 60 / 175.3 * np.arange(800)
+        self.assertAlmostEqual(60 / np.median(np.diff(baseline.fit_grid(drifted, drifted[::4], 175, 280)[0])), 175, places=6)
+        # a tempo that changes (or a file that skips) fits no straight grid: none, so Mixxx's stays
+        ramp = np.cumsum(60 / np.linspace(120, 132, 500))
+        self.assertEqual(baseline.fit_grid(ramp, ramp[::4], 126, ramp[-1] + 1), (None, None))
 
     def test_bar_phase_limits_phrase_starts(self):
         total, bass, fps = baseline.envelopes(str(self.wav))
