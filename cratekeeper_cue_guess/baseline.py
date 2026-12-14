@@ -49,6 +49,9 @@ BASS_HZ = 150
 EPS = 1e-10
 RULES = ("top 4", "start + top 3", "2 drops")
 INTRO = 2 * PHRASE  # beats: no drop in the first 16 bars (the first run's earliest drop was ~20 bars in)
+# BPM: Beat This at twice Mixxx's tempo in this range is DnB that Mixxx read at half, tagged or not: keep Beat This's
+# tempo. All 5 spot-checked (IYRE, Zero T, Hoax, K Motionz, Machinedrum) needed doubling (2026-12-14).
+DNB_HEARD = (160, 185)
 DNB_HALF, DNB_TWO_THIRDS = (80, 95), (105, 125)  # BPM ranges where Mixxx misreads DnB: 67 tracks at 86-88, 17 at 107-117 (2026-11-18)
 GRIDS = ("mixxx", "beat-this", "beat-this-dbn", "beat-this-fit")
 # seconds: the fitted grid runs this much early against grids you've set (locked or from djay): median gap
@@ -139,7 +142,8 @@ def frames_to_beats(beat: np.ndarray, down: np.ndarray, how: str = "minimal") ->
 
 def fit_grid(beats: np.ndarray, downbeats: np.ndarray, bpm: float, duration: float) -> tuple[np.ndarray, int | None]:
     """A straight grid (beat times, seconds) fitted to the beats that sit on it, so half-time sections and
-    stray beats don't shift the beat count; at Mixxx's tempo if the beats run at half or double it.
+    stray beats don't shift the beat count; at Mixxx's tempo if the beats run at half or double it (but DnB
+    heard at DNB_HEARD BPM keeps that tempo: Mixxx read it at half).
     Also which grid beat (index mod 4) starts a bar, or None without downbeats."""
     iv = np.diff(beats)
     p = float(np.median(iv))
@@ -152,7 +156,7 @@ def fit_grid(beats: np.ndarray, downbeats: np.ndarray, bpm: float, duration: flo
     ratio = 60 / p / bpm
     if abs(ratio - 0.5) < 0.03:  # half-time read: put a beat between each
         p /= 2
-    elif abs(ratio - 2) < 0.06:  # double-time read: keep the half of the beats the downbeats fall on
+    elif abs(ratio - 2) < 0.06 and not DNB_HEARD[0] <= 60 / p <= DNB_HEARD[1]:  # double-time read: keep the half of the beats the downbeats fall on
         p *= 2
         t0 += p / 2 * (np.mean(np.round((downbeats - t0) / (p / 2)) % 2) > 0.5) if len(downbeats) else 0
     t0 += LAG

@@ -129,18 +129,27 @@ def moves(con, guesses: dict, review: set[int]) -> list[tuple[int, list[tuple[st
     return out
 
 
+def current_grid(version: str | None, beats: bytes | None, bpm: float | None) -> dict | None:
+    """A BeatGrid-2.0 grid as guesses record it ("was"): BPM and first beat (frames). None for any other kind."""
+    frames = db.beat_frames(beats, version) if version == "BeatGrid-2.0" else []
+    return {"bpm": round(bpm or 0, 6), "first": frames[0]} if frames else None
+
+
 def grid_writes(con, guesses: dict, tracks: set[int], gridded: set[int]) -> list[tuple[int, float, int]]:
     """(track id, BPM, first beat in frames) for each guessed Beat This grid the mod would write now: on `tracks`
-    only, at the guessed file, once per track, and only over a BeatGrid-2.0 grid that Mixxx's analysis made and
-    nobody locked. A grid you locked, or one from djay, is yours: left alone."""
+    only, at the guessed file, once per track, and only over a BeatGrid-2.0 grid that Mixxx's analysis made,
+    nobody locked, and that is still the one the guess saw ("was": its BPM and first beat). A grid you locked,
+    one from djay, or one you changed since the guess (e.g. doubled its BPM) is yours: left alone."""
     out = []
     for key, g in guesses.items():
-        tid, grid = int(key), g.get("grid")
-        if not grid or tid not in tracks or tid in gridded or db.track_path(con, tid) != g["path"]:
+        tid, grid, was = int(key), g.get("grid"), g.get("was")
+        if not grid or not was or tid not in tracks or tid in gridded or db.track_path(con, tid) != g["path"]:
             continue
-        version, sub, lock, rate = con.execute(
-            "SELECT beats_version, beats_sub_version, bpm_lock, samplerate FROM library WHERE id = ?", (tid,)).fetchone()
-        if version == "BeatGrid-2.0" and not lock and "djay" not in (sub or "") and rate:
+        version, sub, lock, rate, beats, bpm = con.execute(
+            "SELECT beats_version, beats_sub_version, bpm_lock, samplerate, beats, bpm FROM library WHERE id = ?",
+            (tid,)).fetchone()
+        if version == "BeatGrid-2.0" and not lock and "djay" not in (sub or "") and rate \
+                and current_grid(version, beats, bpm) == was:
             out.append((tid, grid["bpm"], round(grid["first"] * rate)))  # BeatGrid positions are frames, not samples
     return out
 
@@ -173,7 +182,7 @@ def status(con, folder: Path, parked=()) -> dict:
 
 
 class CueGuess:
-    name, version = "cue-guess", "0.4.0"
+    name, version = "cue-guess", "0.5.0"
     # tracks: to move re-guessed cues and write Beat This grids (set_bpm, set_beats, set_bpm_lock); nothing else
     owns = Owns(crates=frozenset({REVIEW_CRATE}), new_cues=True, tracks=True)
 

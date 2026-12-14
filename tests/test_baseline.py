@@ -95,6 +95,10 @@ class Synthetic(unittest.TestCase):
         np.testing.assert_allclose(grid, true[:len(grid)] + baseline.LAG, atol=0.002)
         self.assertEqual(bar, 2)
         self.assertIsNone(baseline.fit_grid(true, np.zeros(0), 120, 200.5)[1])
+        # DnB that Mixxx read at half (87): Beat This's 174 stays; other double-time reads go to Mixxx's tempo
+        dnb = 0.1 + 60 / 174 * np.arange(1000)
+        self.assertAlmostEqual(60 / np.median(np.diff(baseline.fit_grid(dnb, dnb[::4], 87, 340)[0])), 174, places=1)
+        self.assertAlmostEqual(60 / np.median(np.diff(baseline.fit_grid(true, true[::4], 60, 200.5)[0])), 60, places=1)
 
     def test_bar_phase_limits_phrase_starts(self):
         total, bass, fps = baseline.envelopes(str(self.wav))

@@ -10,7 +10,7 @@ Needs Mixxx 2.5.6 and [Cratekeeper](https://github.com/druppin/cratekeeper) 0.8.
 environment as Cratekeeper:
 
 ```
-pip install "cratekeeper-cue-guess @ git+https://github.com/druppin/cratekeeper-cue-guess@v0.3.0"
+pip install "cratekeeper-cue-guess @ git+https://github.com/druppin/cratekeeper-cue-guess@v0.5.0"
 ```
 
 The next `python -m cratekeeper launch` runs it. The commands below are shown with
@@ -64,7 +64,7 @@ dashboard tab still counts the crate's tracks while it's hidden.
 Other tools that count tracks with hot cues should skip tracks in Cues: review: their cues
 are guesses until you approve them. The mod claims `Owns(crates={"Cues: review"}, new_cues=True, tracks=True)`
 in Cratekeeper. `new_cues` lets it add hot cues to tracks with none and change cue colors and labels.
-`tracks` (since 0.4.0, one mod at most) is for moving re-guessed cues and writing grids; it would also
+`tracks` (since 0.5.0, one mod at most) is for moving re-guessed cues and writing grids; it would also
 allow hiding and moving tracks, which the mod never does. Cratekeeper backs up the database first.
 For Cratekeeper to run it, install this package in the environment that runs
 `python -m cratekeeper launch`.

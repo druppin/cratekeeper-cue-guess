@@ -20,7 +20,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 
-from cratekeeper_cue_guess import REVIEW_CRATE, baseline as b, markers, ranker, read_json, state_folder, training, write_json
+from cratekeeper_cue_guess import REVIEW_CRATE, baseline as b, current_grid, markers, ranker, read_json, state_folder, training, write_json
 from cratekeeper import db, host
 
 
@@ -43,11 +43,12 @@ def analyze(track: dict) -> dict:
     grid = b.beat_grid(track, len(total) / fps)
     if isinstance(grid, dict):
         return grid
-    A = ranker.analysis(total, bass, fps, track["bpm"], mel, chroma, grid)
+    entry = grid_entry(*grid)
+    bpm = entry["bpm"] if entry else track["bpm"]  # the grid's tempo can differ from Mixxx's (untagged DnB)
+    A = ranker.analysis(total, bass, fps, bpm, mel, chroma, grid)
     beats, idx, X = ranker.drop_candidates(A)
     return {"beats": beats / fps, "idx": idx, "X": X, "Xall": markers.all_features(A),
-            "lay": ranker.layout_beats(A), "beat": 60 / track["bpm"], "genre": track.get("genre"),
-            "grid": grid_entry(*grid)}
+            "lay": ranker.layout_beats(A), "beat": 60 / bpm, "genre": track.get("genre"), "grid": entry}
 
 
 def grid_entry(times, bar) -> dict | None:
@@ -117,6 +118,8 @@ def main(argv=None) -> int:
         again = untouched_in_review(con, guesses) if args.redo_review else []
         todo = [{**t, **setup} for t in ([t for t in targets(con, written) if str(t["id"]) not in guesses] + again)[: args.limit]]
         redo = [t for t in in_review_without_markers(con, guesses) if t["id"] not in {a["id"] for a in again}]
+        for t in todo:  # the grid this guess is made against: the mod writes a new one only while it's unchanged
+            t["was"] = current_grid(*con.execute("SELECT beats_version, beats, bpm FROM library WHERE id = ?", (t["id"],)).fetchone())
     finally:
         con.close()
     shipped = training.load() if args.model != "scratch" else None
@@ -148,7 +151,7 @@ def main(argv=None) -> int:
         found = markers.pick(marker_models, r["Xall"], r["beats"], seconds)
         guesses[str(t["id"])] = {"path": t["path"], "seconds": [round(s, 4) for s in seconds],
                                  **{k: round(v, 4) if v is not None else None for k, v in found.items()},
-                                 **({"grid": r["grid"]} if r["grid"] else {}),
+                                 **({"grid": r["grid"], "was": t["was"]} if r["grid"] and t["was"] else {}),
                                  **({"replaces": t["replaces"]} if "replaces" in t else {})}
     write_json(folder / "guesses.json", guesses)
     if redo:

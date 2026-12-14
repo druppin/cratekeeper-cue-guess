@@ -173,14 +173,20 @@ class Mod(unittest.TestCase):
                     "bpm_lock = 1, beats = ? WHERE id = 2", (blob(87.0, 1000),))
         con.commit()
         con.close()
-        self.guess_entry(2, grid={"bpm": 174.0, "first": 0.5})
+        self.guess_entry(2, grid={"bpm": 174.0, "first": 0.5}, was={"bpm": 87.0, "first": 1000})
         self.run_mod()  # locked: yours
         row = lambda: db.connect(self.db).execute("SELECT bpm, bpm_lock, beats, beats_version FROM library WHERE id = 2").fetchone()  # noqa: E731
         self.assertEqual(row()[0], 87)
         self.assertFalse((self.state / "gridded.json").exists() and json.loads((self.state / "gridded.json").read_text()))
 
-        con = sqlite3.connect(self.db)
-        con.execute("UPDATE library SET bpm_lock = 0 WHERE id = 2")
+        con = sqlite3.connect(self.db)  # unlocked, but you doubled it since the guess: still yours
+        con.execute("UPDATE library SET bpm_lock = 0, bpm = 174, beats = ? WHERE id = 2", (blob(174.0, 1000),))
+        con.commit()
+        self.run_mod()
+        self.assertEqual(row()[0], 174)
+        self.assertEqual(db.beat_frames(row()[2], row()[3]), [1000])
+
+        con.execute("UPDATE library SET bpm = 87, beats = ? WHERE id = 2", (blob(87.0, 1000),))  # as the guess saw it
         con.commit()
         con.close()
         done, warnings = self.run_mod()  # track 2 is in review now: its Mixxx grid is replaced and locked
