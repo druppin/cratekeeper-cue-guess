@@ -153,6 +153,16 @@ def whole_bpm(fit: float, mixxx: float) -> float | None:
     return float(round(fit)) if abs(fit - round(fit)) < 0.15 else None
 
 
+def _straight(beats: np.ndarray, p: float) -> tuple[float, float, float]:
+    """(share of beats on it, period, phase) of the straight grid fitted from a starting period p."""
+    t0 = np.angle(np.exp(2j * np.pi * beats / p).mean()) / (2 * np.pi) * p  # phase from every beat, not the first
+    for _ in range(3):
+        n = np.round((beats - t0) / p)
+        ok = np.abs(beats - (t0 + n * p)) < 0.15 * p
+        p, t0 = np.polyfit(n[ok], beats[ok], 1)
+    return float(np.mean(np.abs(beats - (t0 + np.round((beats - t0) / p) * p)) < 0.1 * p)), float(p), float(t0)
+
+
 def fit_grid(beats: np.ndarray, downbeats: np.ndarray, bpm: float, duration: float) -> tuple[np.ndarray | None, int | None]:
     """A straight grid (beat times, seconds) fitted to the beats that sit on it, so half-time sections and
     stray beats don't shift the beat count; at Mixxx's tempo if the beats run at half or double it (but DnB
@@ -162,13 +172,11 @@ def fit_grid(beats: np.ndarray, downbeats: np.ndarray, bpm: float, duration: flo
     skips; then the caller keeps Mixxx's grid."""
     iv = np.diff(beats)
     p = float(np.median(iv))
-    p = float(iv[np.abs(iv / p - 1) < 0.15].mean())  # 50 fps steps average out over hundreds of beats
-    t0 = np.angle(np.exp(2j * np.pi * beats / p).mean()) / (2 * np.pi) * p  # phase from every beat, not the first
-    for _ in range(3):
-        n = np.round((beats - t0) / p)
-        ok = np.abs(beats - (t0 + n * p)) < 0.15 * p
-        p, t0 = np.polyfit(n[ok], beats[ok], 1)
-    if np.mean(np.abs(beats - (t0 + np.round((beats - t0) / p) * p)) < 0.1 * p) < STEADY:
+    starts = [float(iv[np.abs(iv / p - 1) < 0.15].mean())]  # 50 fps steps average out over hundreds of beats
+    if len(beats) > 32:  # the median tempo over 32 beats: not dragged off by an intro at another tempo (Trumpets)
+        starts.append(float(np.median((beats[32:] - beats[:-32]) / 32)))
+    share, p, t0 = max(_straight(beats, s) for s in starts)  # each misses tracks the other gets: 2026-12-15
+    if share < STEADY:
         return None, None
     ratio = 60 / p / bpm
     if abs(ratio - 0.5) < 0.03:  # half-time read: put a beat between each

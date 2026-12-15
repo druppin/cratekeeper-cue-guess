@@ -20,7 +20,8 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 
-from cratekeeper_cue_guess import NEW_MIX_REVIEW, REVIEW_CRATES, baseline as b, current_grid, markers, ranker, read_json, state_folder, training, write_json
+from cratekeeper_cue_guess import (NEW_MIX_REVIEW, REVIEW_CRATES, baseline as b, current_grid, markers, ranker, read_gridded,
+                                   read_json, state_folder, training, write_json)
 from cratekeeper import db, host
 
 
@@ -82,6 +83,30 @@ def untouched_in_review(con, guesses: dict) -> list[dict]:
     return out
 
 
+def grids_in_review(con, guesses: dict, gridded: dict, skip: set[int]) -> list[dict]:
+    """Tracks in review not guessed again (`skip`: you've set their cues) whose grid is still the one the mod wrote,
+    or still Mixxx's one the guess saw: their grid can be fitted again without touching the cues."""
+    out = []
+    for tid, path in {t: p for c in REVIEW_CRATES for t, p in db.crate_members(con, c).items()}.items():
+        g = guesses.get(str(tid))
+        if tid in skip or not g or g["path"] != path:
+            continue
+        version, sub, beats, bpm, genre, duration = con.execute(
+            "SELECT beats_version, beats_sub_version, beats, bpm, genre, duration FROM library WHERE id = ?", (tid,)).fetchone()
+        now = current_grid(version, beats, bpm)
+        if now and "djay" not in (sub or "") and duration and (gridded.get(tid) == now if tid in gridded else g.get("was") == now):
+            out.append({"id": tid, "bpm": b.true_bpm(bpm, genre), "genre": genre, "path": path, "now": now, "duration": duration})
+    return out
+
+
+def refit(track: dict) -> dict:
+    """{"grid": the fitted grid or None}, or {"skip": reason}. Runs in a worker."""
+    if not Path(track["path"]).is_file():
+        return {"skip": "file not found"}
+    grid = b.beat_grid(track, track["duration"])
+    return grid if isinstance(grid, dict) else {"grid": grid_entry(*grid)}
+
+
 def in_review_without_markers(con, guesses: dict) -> list[dict]:
     """Tracks guessed before intro/outro existed and still in review, with their hot cues as they are now."""
     out = []
@@ -129,6 +154,8 @@ def main(argv=None) -> int:
                  if str(t["id"]) not in guesses or (args.crate and guesses[str(t["id"])]["path"] != t["path"])]
         todo = [{**t, **setup} for t in (fresh + again)[: args.limit]]
         redo = [t for t in in_review_without_markers(con, guesses) if t["id"] not in {a["id"] for a in again}]
+        regrid = [{**t, **setup} for t in grids_in_review(con, guesses, read_gridded(folder, guesses), {a["id"] for a in again})
+                  ] if args.redo_review and args.grid == "beat-this-fit" else []
         for t in todo:  # the grid this guess is made against: the mod writes a new one only while it's unchanged
             t["was"] = current_grid(*con.execute("SELECT beats_version, beats, bpm FROM library WHERE id = ?", (t["id"],)).fetchone())
     finally:
@@ -143,6 +170,14 @@ def main(argv=None) -> int:
             sys.exit("No marked track could be analyzed, so there's nothing to learn from; try --model default")
         model, marker_models, layout = training.fit(training.merge(shipped, mine) if shipped else mine)
         results = list(pool.map(analyze, todo + redo, chunksize=2))
+        refits = list(pool.map(refit, regrid, chunksize=4))
+
+    regridded = 0
+    for t, r in zip(regrid, refits):  # only the grid changes; the mod writes it while the track's grid is still t["now"]
+        g = guesses[str(t["id"])]
+        if r.get("grid") and r["grid"] != g.get("grid"):
+            g.update(grid=r["grid"], was=t["now"])
+            regridded += 1
 
     skips, redone = Counter(), 0
     for t, r in zip(todo + redo, results):
@@ -169,6 +204,8 @@ def main(argv=None) -> int:
     write_json(folder / "guesses.json", guesses)
     if redo:
         print(f"Intro/outro guessed for {redone} tracks already in review")
+    if regrid:
+        print(f"Grid fitted again for {regridded} of {len(regrid)} tracks in review whose cues you've set (cues left alone)")
     done = len(todo) - sum(skips.values())
     unsteady = [t["path"] for t, r in zip(todo, results) if r.get("unsteady")]
     if unsteady:

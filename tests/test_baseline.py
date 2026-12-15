@@ -109,6 +109,10 @@ class Synthetic(unittest.TestCase):
         # a tempo that changes (or a file that skips) fits no straight grid: none, so Mixxx's stays
         ramp = np.cumsum(60 / np.linspace(120, 132, 500))
         self.assertEqual(baseline.fit_grid(ramp, ramp[::4], 126, ramp[-1] + 1), (None, None))
+        # an intro at another tempo doesn't pull the grid off the tempo the rest runs at (Trumpets)
+        song = np.round(np.concatenate([60 / 128 * np.arange(64), 30 + 60 / 135 * np.arange(540)]) * 50) / 50
+        g, _ = baseline.fit_grid(song, song[::4], 133, song[-1] + 1)
+        self.assertAlmostEqual(60 / np.median(np.diff(g)), 135, places=6)
 
     def test_bar_phase_limits_phrase_starts(self):
         total, bass, fps = baseline.envelopes(str(self.wav))

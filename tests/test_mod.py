@@ -249,6 +249,25 @@ class Mod(unittest.TestCase):
         mods.run(self.db, [Refresh()], self.tmp / "bk", self.tmp / "actions.log", dry_run=False, when="before")
         self.assertEqual((row()[0], row()[1]), (175.0, 1))
 
+    def test_grids_fitted_again_only_where_still_ours_or_unchanged(self):
+        import struct
+        blob = (b"\x0a\x09\x09" + struct.pack("<d", 87.0) + b"\x12" + bytes([len(db._enc_varint(1000)) + 1]) + b"\x08"
+                + db._enc_varint(1000))
+        self.run_mod()  # track 2 gets its guess and joins review
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE library SET beats_version = 'BeatGrid-2.0', beats_sub_version = 'rounding=V4', bpm = 87, "
+                    "beats = ?, duration = 200 WHERE id = 2", (blob,))
+        con.commit()
+        con.close()
+        g, now = json.loads((self.state / "guesses.json").read_text()), {"bpm": 87.0, "first": 1000}
+        pick = lambda gridded, skip=(), **e: [t["id"] for t in guess.grids_in_review(  # noqa: E731
+            db.connect(self.db), {**g, "2": {**g["2"], **e}}, gridded, set(skip))]
+        self.assertEqual(pick({}, was=now), [2])  # Mixxx's grid, as the guess saw it
+        self.assertEqual(pick({}, was={"bpm": 87.0, "first": 999}), [])  # changed since the guess: yours
+        self.assertEqual(pick({2: now}), [2])  # the grid the mod wrote, unchanged
+        self.assertEqual(pick({2: {"bpm": 86.0, "first": 1000}}), [])  # changed since the mod wrote it: yours
+        self.assertEqual(pick({2: now}, skip=[2]), [])  # guessed again in full instead
+
     def test_dry_run_writes_nothing(self):
         before = self.db.read_bytes()
         done, warnings = self.run_mod(dry_run=True)
