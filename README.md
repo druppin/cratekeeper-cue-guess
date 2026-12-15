@@ -10,7 +10,7 @@ Needs Mixxx 2.5.6 and [Cratekeeper](https://github.com/druppin/cratekeeper) 0.13
 environment as Cratekeeper:
 
 ```
-pip install "cratekeeper-cue-guess @ git+https://github.com/druppin/cratekeeper-cue-guess@v0.7.0"
+pip install "cratekeeper-cue-guess @ git+https://github.com/druppin/cratekeeper-cue-guess@v0.7.1"
 ```
 
 The next `python -m cratekeeper launch` runs it. The commands below are shown with
@@ -26,7 +26,9 @@ The next `python -m cratekeeper launch` runs it. The commands below are shown wi
    - `--grid beat-this-fit`: guess on the fitted Beat This grid (see "Baseline check"; needs
      `uv sync --extra beats --extra dbn`), and have the mod write that grid too (step 2).
    - `--redo-review`: guess again the tracks in Cues: review whose 4 guessed cues you haven't
-     touched (still labelled `guess`, still where they were written); the mod moves them.
+     touched (still labelled `guess`, still where they were written); the mod moves them. With
+     `--grid beat-this-fit` it also fits again the grids of the other tracks in review (cues you've
+     set are left alone), where the grid is still the one the mod wrote or Mixxx's one the guess saw.
    - `--crate NAME`: guess only that crate's tracks with no hot cues, whether guessed before or
      not: a file that's now another mix of the song, its old cues cleared (cratesync's `_extended`).
      Those go to their own crate, **Cues: review new mix**, so you can work through them apart;

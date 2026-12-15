@@ -1,3 +1,4 @@
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -70,7 +71,9 @@ class Folds(unittest.TestCase):
 
 class OnSynthetic(unittest.TestCase):
     def test_candidate_at_the_rise_and_ranker_learns_it(self):
-        wav = Path(tempfile.mkdtemp()) / "track.wav"
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        wav = tmp / "track.wav"
         synth(wav)
         total, bass, fps = baseline.envelopes(str(wav))
         beats, idx, X = ranker.candidates(total, bass, fps, BPM, *ranker.spectra(str(wav)))

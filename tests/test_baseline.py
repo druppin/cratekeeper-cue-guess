@@ -2,6 +2,7 @@ import contextlib
 import importlib.util
 import io
 import sqlite3
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -46,6 +47,7 @@ class Synthetic(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp())
+        cls.addClassCleanup(shutil.rmtree, cls.tmp, True)
         cls.wav = cls.tmp / "music" / "track.wav"
         cls.wav.parent.mkdir()
         synth(cls.wav)

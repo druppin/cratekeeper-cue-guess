@@ -19,6 +19,7 @@ RATE, CH = 48000, 2
 class Mod(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.db = self.tmp / "mixxxdb.sqlite"
         self.paths = [str(self.tmp / f"{n}.mp3") for n in "abc"]
         make_db(self.db, [(self.paths[0], 4), (self.paths[1], 0), (self.paths[2], 0)], str(self.tmp))
@@ -280,6 +281,7 @@ class Mod(unittest.TestCase):
 class GuessCommand(unittest.TestCase):
     def setUp(self):
         self.tmp = tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         (tmp / "music").mkdir()
         wavs = [tmp / "music" / f"{n}.wav" for n in range(4)]
         synth(wavs[0])
