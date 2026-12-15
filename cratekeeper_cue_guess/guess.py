@@ -20,15 +20,19 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 
-from cratekeeper_cue_guess import REVIEW_CRATE, baseline as b, current_grid, markers, ranker, read_json, state_folder, training, write_json
+from cratekeeper_cue_guess import NEW_MIX_REVIEW, REVIEW_CRATES, baseline as b, current_grid, markers, ranker, read_json, state_folder, training, write_json
 from cratekeeper import db, host
 
 
-def targets(con, written: set[int]) -> list[dict]:
-    """Tracks with no hot cues and a BPM, not written to before."""
+def targets(con, written: set[int], crate: str | None = None) -> list[dict]:
+    """Tracks with no hot cues and a BPM, not written to before; with `crate`, that crate's such tracks,
+    written to before or not (a new mix of the song, its old cues cleared: guessed as "new_mix")."""
     rows = con.execute("""SELECT l.id, l.bpm, l.genre FROM library l WHERE l.mixxx_deleted = 0 AND l.bpm > 0
                           AND NOT EXISTS (SELECT 1 FROM cues c WHERE c.track_id = l.id AND c.hotcue >= 0)""")
-    return [{"id": tid, "bpm": b.true_bpm(bpm, genre), "genre": genre, "path": db.track_path(con, tid)} for tid, bpm, genre in rows if tid not in written]
+    members = set(db.crate_members(con, crate)) if crate else None
+    return [{"id": tid, "bpm": b.true_bpm(bpm, genre), "genre": genre, "path": db.track_path(con, tid),
+             **({"new_mix": True} if crate else {})} for tid, bpm, genre in rows
+            if (tid in members if crate else tid not in written)]
 
 
 def analyze(track: dict) -> dict:
@@ -64,7 +68,7 @@ def untouched_in_review(con, guesses: dict) -> list[dict]:
     with what the mod checks before moving them ("replaces")."""
     from cratekeeper_cue_guess import GUESS_LABEL, SAME
     out = []
-    for tid, path in db.crate_members(con, REVIEW_CRATE).items():
+    for tid, path in {t: p for c in REVIEW_CRATES for t, p in db.crate_members(con, c).items()}.items():
         g = guesses.get(str(tid))
         rate, channels = db.audio_format(con, tid)
         if not g or g["path"] != path or not (rate and channels):
@@ -81,7 +85,7 @@ def untouched_in_review(con, guesses: dict) -> list[dict]:
 def in_review_without_markers(con, guesses: dict) -> list[dict]:
     """Tracks guessed before intro/outro existed and still in review, with their hot cues as they are now."""
     out = []
-    for tid, path in db.crate_members(con, REVIEW_CRATE).items():
+    for tid, path in {t: p for c in REVIEW_CRATES for t, p in db.crate_members(con, c).items()}.items():
         g = guesses.get(str(tid))
         rate, channels = db.audio_format(con, tid)
         bpm = b.true_bpm(*con.execute("SELECT bpm, genre FROM library WHERE id = ?", (tid,)).fetchone())
@@ -101,6 +105,8 @@ def main(argv=None) -> int:
                          "on tracks in review with an unlocked Mixxx grid (needs the beats and dbn extras)")
     ap.add_argument("--redo-review", action="store_true",
                     help="guess again the tracks in review whose guessed cues you haven't touched; the mod moves them")
+    ap.add_argument("--crate", help="guess only this crate's tracks with no hot cues, guessed before or not (new mixes, "
+                                    "e.g. cratesync's _extended); they go to " + NEW_MIX_REVIEW + " for review")
     ap.add_argument("--model", choices=training.MODES, default="build",
                     help="what to learn from: default = the shipped rows only; build (the default) = "
                          "the shipped rows plus your marked tracks; scratch = your marked tracks only")
@@ -117,7 +123,11 @@ def main(argv=None) -> int:
     try:
         marked = [{**t, **setup} for t in markers.marked_tracks(con)] if args.model != "default" else []
         again = untouched_in_review(con, guesses) if args.redo_review else []
-        todo = [{**t, **setup} for t in ([t for t in targets(con, written) if str(t["id"]) not in guesses] + again)[: args.limit]]
+        if args.crate and db.crate_id(con, args.crate) is None:
+            sys.exit(f"No crate named {args.crate!r} in {path}")
+        fresh = [t for t in targets(con, written, args.crate)  # --crate: an old guess is for the old file
+                 if str(t["id"]) not in guesses or (args.crate and guesses[str(t["id"])]["path"] != t["path"])]
+        todo = [{**t, **setup} for t in (fresh + again)[: args.limit]]
         redo = [t for t in in_review_without_markers(con, guesses) if t["id"] not in {a["id"] for a in again}]
         for t in todo:  # the grid this guess is made against: the mod writes a new one only while it's unchanged
             t["was"] = current_grid(*con.execute("SELECT beats_version, beats, bpm FROM library WHERE id = ?", (t["id"],)).fetchone())
@@ -154,7 +164,8 @@ def main(argv=None) -> int:
                                  **{k: round(v, 4) if v is not None else None for k, v in found.items()},
                                  **({"grid": r["grid"], "was": t["was"]} if r["grid"] and t["was"] else {}),
                                  **({"unsteady": True} if r.get("unsteady") else {}),
-                                 **({"replaces": t["replaces"]} if "replaces" in t else {})}
+                                 **({"replaces": t["replaces"]} if "replaces" in t else {}),
+                                 **({"new_mix": True} if t.get("new_mix") else {})}
     write_json(folder / "guesses.json", guesses)
     if redo:
         print(f"Intro/outro guessed for {redone} tracks already in review")

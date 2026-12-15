@@ -8,7 +8,9 @@
    track whose cues aren't checked yet is easy to tell apart.
    It also sets the intro end and outro start where those aren't set yet, on tracks in REVIEW_CRATE.
 3. You check the cues in Mixxx, fix any that are wrong, and remove the track from REVIEW_CRATE.
-   That is the approval. At the next launch the mod turns that track's guessed cues
+   That is the approval. (`guess --crate NAME` guesses a crate's tracks with no hot cues, guessed before
+   or not, e.g. a new mix of the song whose old cues were cleared; those go to NEW_MIX_REVIEW instead,
+   approved the same way. Both crates count as review everywhere below.) At the next launch the mod turns that track's guessed cues
    APPROVED_COLOR and clears their label, so the guess color always means "not checked yet".
 
 A track is guessed once: written.json lists every track the mod wrote cues to, so one you
@@ -29,6 +31,8 @@ from cratekeeper import db
 from cratekeeper.mods import Owns
 
 REVIEW_CRATE = "Cues: review"
+NEW_MIX_REVIEW = "Cues: review new mix"  # guesses for a file that's now another mix (guess --crate), reviewed apart
+REVIEW_CRATES = (REVIEW_CRATE, NEW_MIX_REVIEW)
 GUESS_COLOR = 0x0044FF  # blue; no hot cue in the library used it (2026-11-14)
 GUESS_LABEL = "guess"
 APPROVED_COLOR = 0xFF8000  # orange: 1797 of the library's 1809 hot cues (2026-11-14)
@@ -54,13 +58,19 @@ def write_json(path: Path, data) -> None:
     os.replace(tmp, path)
 
 
+def in_review(con) -> set[int]:
+    """Tracks in either review crate."""
+    return {t for c in REVIEW_CRATES for t in db.crate_members(con, c)}
+
+
 def writable(con, guesses: dict, written: set[int]) -> list[tuple[int, list[tuple[float, int, str]]]]:
-    """The guesses the mod would write now, as (track id, [(position, color, label)])."""
+    """The guesses the mod would write now, as (track id, [(position, color, label)]). A "new_mix" guess
+    (guess --crate: a new file on a row written before, its cues cleared) is written though the row is in `written`."""
     counts = db.hot_cue_counts(con)
     out = []
     for key, g in guesses.items():
         tid = int(key)
-        if tid in written or counts.get(tid, 1) or db.track_path(con, tid) != g["path"]:
+        if (tid in written and not g.get("new_mix")) or counts.get(tid, 1) or db.track_path(con, tid) != g["path"]:
             continue  # done before, has cues now (or is gone), or the row points at another file
         rate, channels = db.audio_format(con, tid)
         if rate and channels:  # positions count samples across all channels (Mixxx 2.5.6)
@@ -183,10 +193,10 @@ def status(con, folder: Path, parked=()) -> dict:
     guesses = read_json(folder / "guesses.json", {})
     written = set(read_json(folder / "written.json", []))
     counts = db.hot_cue_counts(con)
-    review = db.crate_members(con, REVIEW_CRATE)
-    hidden = not review and any(d["name"] == REVIEW_CRATE for d in parked)
+    review = {t: p for c in REVIEW_CRATES for t, p in db.crate_members(con, c).items()}
+    hidden = not review and any(d["name"] in REVIEW_CRATES for d in parked)
     if hidden:
-        review = {t: db.track_path(con, t) for d in parked if d["name"] == REVIEW_CRATE for t in d["tracks"]}
+        review = {t: db.track_path(con, t) for d in parked if d["name"] in REVIEW_CRATES for t in d["tracks"]}
     bpm = dict(con.execute("SELECT id, bpm FROM library WHERE mixxx_deleted = 0"))
     uncued = [t for t, n in counts.items() if not n and t not in written]
     guessed = {t for (t,) in con.execute("SELECT DISTINCT track_id FROM cues WHERE hotcue >= 0 AND label = ?", (GUESS_LABEL,))}
@@ -213,7 +223,7 @@ def apply_review(ctx, folder: Path | None = None, own_locked: bool = False) -> t
     guesses = read_json(folder / "guesses.json", {})
     gridded = read_gridded(folder, guesses)
     con = ctx.con
-    review = set(db.crate_members(con, REVIEW_CRATE))
+    review = in_review(con)
     moved, grids = moves(con, guesses, review), grid_writes(con, guesses, review, gridded, own_locked)
     if not moved and not grids:
         return 0, 0
@@ -235,7 +245,7 @@ def apply_review(ctx, folder: Path | None = None, own_locked: bool = False) -> t
 class CueGuess:
     name, version = "cue-guess", "0.6.0"
     # crate_tracks (Cratekeeper 0.13.0): cues and grids of tracks in REVIEW_CRATE only; `tracks` is cratesync's
-    owns = Owns(crates=frozenset({REVIEW_CRATE}), new_cues=True, crate_tracks=True)
+    owns = Owns(crates=frozenset(REVIEW_CRATES), new_cues=True, crate_tracks=True)
 
     def __init__(self, folder: Path | None = None):
         self._folder = folder  # tests pass one; otherwise Cratekeeper's state folder
@@ -245,31 +255,33 @@ class CueGuess:
         guesses = read_json(folder / "guesses.json", {})
         written = set(read_json(folder / "written.json", []))
         con = ctx.con
-        review = set(db.crate_members(con, REVIEW_CRATE))
+        review = in_review(con)
         approved = [cue for cue, tid in con.execute(
             "SELECT id, track_id FROM cues WHERE hotcue >= 0 AND label = ?", (GUESS_LABEL,)) if tid not in review]
         new = writable(con, guesses, written)
         markers = marker_writes(con, guesses, review | {tid for tid, _ in new})  # never on a track you approved
         if approved or new or markers:
-            self._write(ctx, folder, written, approved, new, markers)
+            self._write(ctx, folder, written, approved, new, markers, guesses)
         apply_review(ctx, folder)  # after the tracks above went into REVIEW_CRATE: they get their grids too
 
     @staticmethod
-    def _write(ctx, folder, written, approved, new, markers) -> None:
+    def _write(ctx, folder, written, approved, new, markers, guesses) -> None:
         with ctx.write():
             for cue in approved:
                 ctx.set_cue_look(cue, APPROVED_COLOR, "")
             for tid, cues in new:
                 ctx.add_hot_cues(tid, cues)
-                ctx.add_to_crate(REVIEW_CRATE, tid)
+                ctx.add_to_crate(NEW_MIX_REVIEW if guesses[str(tid)].get("new_mix") else REVIEW_CRATE, tid)
             for tid, kind, pos in markers:
                 (ctx.set_intro_end if kind == "intro" else ctx.set_outro_start)(tid, pos)
         if not ctx.dry_run:
             write_json(folder / "written.json", sorted(written | {tid for tid, _ in new}))
+            if any(guesses[str(tid)].pop("new_mix", None) for tid, _ in new):  # written once: cleared by hand later, it stays cleared
+                write_json(folder / "guesses.json", guesses)
 
     def performance_hide(self, con):
         """Cratekeeper's performance mode keeps the review crate out of Mixxx: reviewing is maintenance work."""
-        return {REVIEW_CRATE}, set()
+        return set(REVIEW_CRATES), set()
 
     def page(self):
         from cratekeeper.host import load_config

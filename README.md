@@ -27,6 +27,10 @@ The next `python -m cratekeeper launch` runs it. The commands below are shown wi
      `uv sync --extra beats --extra dbn`), and have the mod write that grid too (step 2).
    - `--redo-review`: guess again the tracks in Cues: review whose 4 guessed cues you haven't
      touched (still labelled `guess`, still where they were written); the mod moves them.
+   - `--crate NAME`: guess only that crate's tracks with no hot cues, whether guessed before or
+     not: a file that's now another mix of the song, its old cues cleared (cratesync's `_extended`).
+     Those go to their own crate, **Cues: review new mix**, so you can work through them apart;
+     approving one is the same (take it out of that crate).
 2. At the next Cratekeeper launch (Mixxx closed), the mod writes them into Mixxx: hot cues colored
    **blue** (`0x0044FF`) and labelled `guess`, and the track goes into the crate **Cues: review**.
    A track that has any hot cues is never written to, nor is one whose file changed since the
