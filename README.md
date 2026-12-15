@@ -10,7 +10,7 @@ Needs Mixxx 2.5.6 and [Cratekeeper](https://github.com/druppin/cratekeeper) 0.13
 environment as Cratekeeper:
 
 ```
-pip install "cratekeeper-cue-guess @ git+https://github.com/druppin/cratekeeper-cue-guess@v0.6.0"
+pip install "cratekeeper-cue-guess @ git+https://github.com/druppin/cratekeeper-cue-guess@v0.7.0"
 ```
 
 The next `python -m cratekeeper launch` runs it. The commands below are shown with

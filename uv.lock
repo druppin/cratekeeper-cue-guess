@@ -142,7 +142,7 @@ source = { git = "https://github.com/druppin/cratekeeper?rev=v0.13.0#710c69e3728
 
 [[package]]
 name = "cratekeeper-cue-guess"
-version = "0.6.0"
+version = "0.7.0"
 source = { editable = "." }
 dependencies = [
     { name = "cratekeeper" },
