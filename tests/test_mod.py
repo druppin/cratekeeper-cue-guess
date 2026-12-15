@@ -81,6 +81,32 @@ class Mod(unittest.TestCase):
         self.run_mod()
         self.assertEqual(self.cues(2), [])
 
+    def test_every_cues_and_cue_timing_crate_is_a_review_crate(self):
+        timing = "Cue timing: new method"
+        con = db.connect(self.db, write=True)
+        db.add_to_crate(con, timing, 1)  # your cues: never training data while it's here
+        db.add_to_crate(con, "Cues: 4 separate drops (examples)", 1)
+        con.commit()
+        self.assertEqual(guess.b.marked_tracks(db.connect(self.db)), [])
+        g = json.loads((self.state / "guesses.json").read_text())
+        g["2"]["crate"] = timing  # guess --crate on a review crate: the track stays in it
+        (self.state / "guesses.json").write_text(json.dumps(g))
+        con = db.connect(self.db, write=True)
+        db.add_to_crate(con, timing, 2)
+        con.commit()
+        self.run_mod()
+        self.run_mod()  # in the timing crate, not Cues: review: still unapproved
+        con = db.connect(self.db)
+        self.assertEqual((sorted(db.crate_members(con, timing)), list(db.crate_members(con, REVIEW_CRATE))), ([1, 2], []))
+        self.assertEqual({c[4] for c in self.cues(2)}, {GUESS_COLOR})
+        self.assertEqual(CueGuess().performance_hide(con)[0], {timing, "Cues: 4 separate drops (examples)"})
+        con = db.connect(self.db, write=True)
+        db.remove_from_crate(con, timing, 2)  # taking it out of the timing crate approves it
+        con.commit()
+        self.run_mod()
+        self.assertEqual({(c[4], c[5]) for c in self.cues(2)}, {(APPROVED_COLOR, "")})
+        self.assertEqual(guess.targets(db.connect(self.db), set(), timing), [])  # crate tracks with cues: not guessed
+
     def test_a_new_mix_is_guessed_again_and_reviewed_in_its_own_crate(self):
         self.run_mod()  # track 2 written and approved, as any other
         con = db.connect(self.db, write=True)
@@ -96,16 +122,17 @@ class Mod(unittest.TestCase):
         con = db.connect(self.db)
         self.assertEqual([t["id"] for t in guess.targets(con, {2})], [3])
         self.assertEqual([(t["id"], t["new_mix"]) for t in guess.targets(con, {2}, "_extended")], [(2, True)])
-        self.write_guesses({2: [11.0, 21.0, 61.0, 71.0]})
+        self.write_guesses({2: [11.0, 21.0, 61.0, 71.0], 3: [12.0, 22.0, 62.0, 72.0]})
         data = json.loads((self.state / "guesses.json").read_text())
-        data["2"]["new_mix"] = True
+        data["2"]["new_mix"] = data["3"]["new_mix"] = True  # two: each one's flag is cleared, not just the first
         (self.state / "guesses.json").write_text(json.dumps(data))
         done, warnings = self.run_mod()
         self.assertEqual(warnings, [])
         self.assertEqual(len(self.cues(2)), 4)
         con = db.connect(self.db)
-        self.assertEqual((list(db.crate_members(con, NEW_MIX_REVIEW)), list(db.crate_members(con, REVIEW_CRATE))), ([2], []))
-        self.assertNotIn("new_mix", json.loads((self.state / "guesses.json").read_text())["2"])  # written once only
+        self.assertEqual((sorted(db.crate_members(con, NEW_MIX_REVIEW)), list(db.crate_members(con, REVIEW_CRATE))), ([2, 3], []))
+        after = json.loads((self.state / "guesses.json").read_text())
+        self.assertEqual([t for t in ("2", "3") if "new_mix" in after[t]], [])  # written once only
         con = db.connect(self.db, write=True)
         db.remove_from_crate(con, NEW_MIX_REVIEW, 2)  # approved
         con.commit()
@@ -130,8 +157,12 @@ class Mod(unittest.TestCase):
 
     def test_review_crate_hidden_in_performance_mode_still_counts(self):
         from cratekeeper_cue_guess import status
-        self.assertEqual(CueGuess().performance_hide(None), ({REVIEW_CRATE, NEW_MIX_REVIEW}, set()))
         self.run_mod()
+        con = db.connect(self.db, write=True)
+        db.add_to_crate(con, NEW_MIX_REVIEW, 3)
+        con.commit()
+        self.assertEqual(CueGuess().performance_hide(con), ({REVIEW_CRATE, NEW_MIX_REVIEW}, set()))
+        db.remove_from_crate(con, NEW_MIX_REVIEW, 3)
         con = db.connect(self.db, write=True)
         db.remove_from_crate(con, REVIEW_CRATE, 2)  # as if Cratekeeper parked the crate
         con.commit()
@@ -180,6 +211,13 @@ class Mod(unittest.TestCase):
         c.commit()
         self.run_mod()  # approved: labels cleared, so it's yours now
         self.assertEqual([t["id"] for t in baseline.marked_tracks(db.connect(self.db))], [1, 2])
+
+    def test_djay_cues_are_not_training_data(self):
+        from cratekeeper_cue_guess import baseline
+        con = db.connect(self.db, write=True)
+        con.execute("UPDATE cues SET label = 'djay' WHERE id = (SELECT MIN(id) FROM cues WHERE track_id = 1 AND hotcue >= 0)")
+        con.commit()
+        self.assertEqual(baseline.marked_tracks(db.connect(self.db)), [])
 
     def guess_entry(self, tid, **extra):
         data = json.loads((self.state / "guesses.json").read_text())

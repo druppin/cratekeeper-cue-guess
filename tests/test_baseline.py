@@ -183,5 +183,13 @@ class TrueBpm(unittest.TestCase):
         self.assertEqual(baseline.true_bpm(87, None), 87)
 
 
+class UncuedGenre(unittest.TestCase):
+    def test_blues_and_swing_but_not_new_jack_swing(self):
+        for g in ("Blues", "Big Band / Swing", "jazz, swing big band, classic swing"):
+            self.assertTrue(baseline.uncued_genre(g), g)
+        for g in ("swing, 90s r&b, new jack swing", "house, soulful house, new jack swing", "dnb", None):
+            self.assertFalse(baseline.uncued_genre(g), g)
+
+
 if __name__ == "__main__":
     unittest.main()

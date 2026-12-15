@@ -33,38 +33,31 @@ def rows(tracks: list[dict]) -> dict:
     """kind -> (X, y), from markers.prepare results that have drop candidates."""
     drop = (np.vstack([np.zeros((0, len(ranker.FEATURES)))] + [t["X"] for t in tracks]),
             np.concatenate([np.zeros(0)] + [t["y"] for t in tracks]))
-    return {"drop": drop, **{n: markers.training_rows(tracks, n) for n in ("intro", "outro")},
-            "layout": ranker.layout_rows(tracks), "tracks": len(tracks)}
+    return {"drop": drop, **{n: markers.training_rows(tracks, n) for n in ("intro", "outro")}, "tracks": len(tracks)}
 
 
 def save(path: Path, r: dict) -> None:
-    F, y, w = r["layout"]
-    np.savez_compressed(path, features=np.array(ranker.FEATURES), layout_features=np.array(ranker.LAYOUT_FEATURES),
-                        tracks=r["tracks"], layout_X=F.astype(np.float32), layout_y=y.astype(np.uint8),
-                        layout_w=w.astype(np.float32),
+    np.savez_compressed(path, features=np.array(ranker.FEATURES), tracks=r["tracks"],
                         **{f"{k}_X": r[k][0].astype(np.float32) for k in KINDS},
                         **{f"{k}_y": r[k][1].astype(np.uint8) for k in KINDS})
 
 
 def load(path: Path | None = None) -> dict:
     path = path or DEFAULT
-    with np.load(path) as f:  # allow_pickle stays off: the file is data only
-        if tuple(f["features"]) != ranker.FEATURES or "layout_features" not in f.files \
-                or tuple(f["layout_features"]) != ranker.LAYOUT_FEATURES:
+    with np.load(path) as f:  # allow_pickle stays off: the file is data only; layout_* rows (before 0.8.0) go unread
+        if tuple(f["features"]) != ranker.FEATURES:
             raise ValueError(f"{path} was made with other features than this version computes; export it again")
-        return {**{k: (f[f"{k}_X"].astype(float), f[f"{k}_y"].astype(float)) for k in KINDS},
-                "layout": tuple(f[f"layout_{k}"].astype(float) for k in "Xyw"), "tracks": int(f["tracks"])}
+        return {**{k: (f[f"{k}_X"].astype(float), f[f"{k}_y"].astype(float)) for k in KINDS}, "tracks": int(f["tracks"])}
 
 
 def merge(a: dict, c: dict) -> dict:
     return {**{k: (np.vstack([a[k][0], c[k][0]]), np.concatenate([a[k][1], c[k][1]])) for k in KINDS},
-            "layout": (np.vstack([a["layout"][0], c["layout"][0]]), *(np.concatenate([a["layout"][i], c["layout"][i]]) for i in (1, 2))),
             "tracks": a["tracks"] + c["tracks"]}
 
 
 def fit(r: dict):
-    """The drop ranker, the intro/outro models and the layout classifier, from rows."""
-    return ranker.fit(*r["drop"]), {n: markers.fit_rows(*r[n]) for n in ("intro", "outro")}, ranker.fit_layout(*r["layout"])
+    """The drop ranker and the intro/outro models, from rows."""
+    return ranker.fit(*r["drop"]), {n: markers.fit_rows(*r[n]) for n in ("intro", "outro")}
 
 
 def main(argv=None) -> int:

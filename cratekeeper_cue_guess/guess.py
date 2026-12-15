@@ -7,8 +7,8 @@
 Reads a copy of mixxxdb.sqlite and your audio; writes only <state_dir>/cue-guess/guesses.json.
 Trains the ranker and the intro/outro models (--model, see cratekeeper_cue_guess.training: the shipped
 rows, plus or instead of your marked tracks, which take a few minutes per 400 to analyse), then guesses each track with no hot cues and a BPM that the mod hasn't written to
-before. Guesses are the ranker's 2 drops, each with a cue 8 bars before it, or on tracks the layout
-classifier reads as cued at 4 separate points (mostly DnB), its 4 drops; as hot cues 1-4 in
+before. Guesses are the ranker's 2 drops, each with a cue 8 bars before it (2026-12-15: no more 4 separate
+drops; that layout guess was wrong too often to keep); as hot cues 1-4 in
 time order (your pads always run in time order: 442 of 442 marked tracks, 2026-11-14), plus an
 intro end and an outro start (cratekeeper_cue_guess.markers). Tracks still in Cues: review from an
 earlier run without intro/outro get those guessed from their cues as they are now.
@@ -20,20 +20,22 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 
-from cratekeeper_cue_guess import (NEW_MIX_REVIEW, REVIEW_CRATES, baseline as b, current_grid, markers, ranker, read_gridded,
+from cratekeeper_cue_guess import (NEW_MIX_REVIEW, baseline as b, is_review_crate, review_crates, current_grid, markers, ranker, read_gridded,
                                    read_json, state_folder, training, write_json)
 from cratekeeper import db, host
 
 
 def targets(con, written: set[int], crate: str | None = None) -> list[dict]:
-    """Tracks with no hot cues and a BPM, not written to before; with `crate`, that crate's such tracks,
-    written to before or not (a new mix of the song, its old cues cleared: guessed as "new_mix")."""
+    """Tracks with no hot cues and a BPM, not blues or swing, not written to before; with `crate`, that crate's such tracks,
+    written to before or not (a new mix of the song, its old cues cleared: guessed as "new_mix"). A review crate's
+    tracks stay in it ("crate"): the mod adds them to no other review crate."""
     rows = con.execute("""SELECT l.id, l.bpm, l.genre FROM library l WHERE l.mixxx_deleted = 0 AND l.bpm > 0
                           AND NOT EXISTS (SELECT 1 FROM cues c WHERE c.track_id = l.id AND c.hotcue >= 0)""")
     members = set(db.crate_members(con, crate)) if crate else None
     return [{"id": tid, "bpm": b.true_bpm(bpm, genre), "genre": genre, "path": db.track_path(con, tid),
-             **({"new_mix": True} if crate else {})} for tid, bpm, genre in rows
-            if (tid in members if crate else tid not in written)]
+             **({"new_mix": True} if crate else {}), **({"crate": crate} if crate and is_review_crate(crate) else {})}
+            for tid, bpm, genre in rows
+            if (tid in members if crate else tid not in written) and not b.uncued_genre(genre)]
 
 
 def analyze(track: dict) -> dict:
@@ -53,7 +55,7 @@ def analyze(track: dict) -> dict:
     A = ranker.analysis(total, bass, fps, bpm, mel, chroma, grid)
     beats, idx, X = ranker.drop_candidates(A)
     return {"beats": beats / fps, "idx": idx, "X": X, "Xall": markers.all_features(A),
-            "lay": ranker.layout_beats(A), "beat": 60 / bpm, "genre": track.get("genre"), "grid": entry,
+            "beat": 60 / bpm, "genre": track.get("genre"), "grid": entry,
             "unsteady": track.get("grid") == "beat-this-fit" and grid[0] is None}  # fit_grid: tempo changes or file skips
 
 
@@ -69,7 +71,7 @@ def untouched_in_review(con, guesses: dict) -> list[dict]:
     with what the mod checks before moving them ("replaces")."""
     from cratekeeper_cue_guess import GUESS_LABEL, SAME
     out = []
-    for tid, path in {t: p for c in REVIEW_CRATES for t, p in db.crate_members(con, c).items()}.items():
+    for tid, path in {t: p for c in review_crates(con) for t, p in db.crate_members(con, c).items()}.items():
         g = guesses.get(str(tid))
         rate, channels = db.audio_format(con, tid)
         if not g or g["path"] != path or not (rate and channels):
@@ -87,7 +89,7 @@ def grids_in_review(con, guesses: dict, gridded: dict, skip: set[int]) -> list[d
     """Tracks in review not guessed again (`skip`: you've set their cues) whose grid is still the one the mod wrote,
     or still Mixxx's one the guess saw: their grid can be fitted again without touching the cues."""
     out = []
-    for tid, path in {t: p for c in REVIEW_CRATES for t, p in db.crate_members(con, c).items()}.items():
+    for tid, path in {t: p for c in review_crates(con) for t, p in db.crate_members(con, c).items()}.items():
         g = guesses.get(str(tid))
         if tid in skip or not g or g["path"] != path:
             continue
@@ -110,7 +112,7 @@ def refit(track: dict) -> dict:
 def in_review_without_markers(con, guesses: dict) -> list[dict]:
     """Tracks guessed before intro/outro existed and still in review, with their hot cues as they are now."""
     out = []
-    for tid, path in {t: p for c in REVIEW_CRATES for t, p in db.crate_members(con, c).items()}.items():
+    for tid, path in {t: p for c in review_crates(con) for t, p in db.crate_members(con, c).items()}.items():
         g = guesses.get(str(tid))
         rate, channels = db.audio_format(con, tid)
         bpm = b.true_bpm(*con.execute("SELECT bpm, genre FROM library WHERE id = ?", (tid,)).fetchone())
@@ -131,7 +133,8 @@ def main(argv=None) -> int:
     ap.add_argument("--redo-review", action="store_true",
                     help="guess again the tracks in review whose guessed cues you haven't touched; the mod moves them")
     ap.add_argument("--crate", help="guess only this crate's tracks with no hot cues, guessed before or not (new mixes, "
-                                    "e.g. cratesync's _extended); they go to " + NEW_MIX_REVIEW + " for review")
+                                    "e.g. cratesync's _extended); they go to " + NEW_MIX_REVIEW + " for review, or stay in "
+                                    "the crate if it's a review crate itself (Cues: ..., Cue timing: ...)")
     ap.add_argument("--model", choices=training.MODES, default="build",
                     help="what to learn from: default = the shipped rows only; build (the default) = "
                          "the shipped rows plus your marked tracks; scratch = your marked tracks only")
@@ -168,7 +171,7 @@ def main(argv=None) -> int:
         mine = training.rows([r for r in pool.map(markers.prepare, marked, chunksize=4) if "skip" not in r and len(r["y"])])
         if not mine["tracks"] and not shipped:
             sys.exit("No marked track could be analyzed, so there's nothing to learn from; try --model default")
-        model, marker_models, layout = training.fit(training.merge(shipped, mine) if shipped else mine)
+        model, marker_models = training.fit(training.merge(shipped, mine) if shipped else mine)
         results = list(pool.map(analyze, todo + redo, chunksize=2))
         refits = list(pool.map(refit, regrid, chunksize=4))
 
@@ -190,7 +193,7 @@ def main(argv=None) -> int:
             redone += 1
             continue
         s = ranker.score(model, r["X"]) if len(r["idx"]) else None
-        seconds = ranker.pick(r, s, ranker.four_drops(layout, r, s)) if s is not None else []
+        seconds = ranker.pick(r, s) if s is not None else []
         if len(set(seconds)) != 4:  # too few drops, or a drop in the first 8 bars
             skips["no 2 drops found"] += 1
             continue
@@ -200,7 +203,8 @@ def main(argv=None) -> int:
                                  **({"grid": r["grid"], "was": t["was"]} if r["grid"] and t["was"] else {}),
                                  **({"unsteady": True} if r.get("unsteady") else {}),
                                  **({"replaces": t["replaces"]} if "replaces" in t else {}),
-                                 **({"new_mix": True} if t.get("new_mix") else {})}
+                                 **({"new_mix": True} if t.get("new_mix") else {}),
+                                 **({"crate": t["crate"]} if t.get("crate") else {})}
     write_json(folder / "guesses.json", guesses)
     if redo:
         print(f"Intro/outro guessed for {redone} tracks already in review")

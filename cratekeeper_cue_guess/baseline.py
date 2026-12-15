@@ -32,6 +32,7 @@ on the beat grid and on the phrase grid at all (if those are low, a better picke
 import argparse
 import json
 import os
+import re
 import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -43,6 +44,12 @@ import soundfile as sf
 from cratekeeper import db, host
 
 MARKED = 4  # a track counts as marked (cued by you) at 4 or more hot cues
+
+
+def uncued_genre(genre: str | None) -> bool:
+    """Blues and swing: music you don't cue, so never guessed nor learned from. New jack swing is R&B."""
+    g = (genre or "").lower()
+    return "blues" in g or ("swing" in g and "new jack" not in g)
 HOP = 512  # samples per analysis frame
 PHRASE = 32  # beats: 8 bars of 4/4
 BASS_HZ = 150
@@ -65,15 +72,20 @@ ON_BEAT = 0.1  # of a beat: how close a cue must be to count as on the grid (~45
 
 def marked_tracks(con) -> list[dict]:
     """Marked tracks with their path, BPM and hot cue times in seconds. Tracks with unapproved
-    guessed cues don't count: learning from them would teach the model its own guesses."""
-    from cratekeeper_cue_guess import GUESS_LABEL
-    guessed = {t for (t,) in con.execute("SELECT DISTINCT track_id FROM cues WHERE hotcue >= 0 AND label = ?", (GUESS_LABEL,))}
+    guessed cues don't count: learning from them would teach the model its own guesses. Nor do
+    tracks with any cue imported from djay: those aren't your cues. Nor tracks in a review crate ("Cues: ...",
+    "Cue timing: ..."): under review, kept as examples, or held out to test the guesser on."""
+    from cratekeeper_cue_guess import DJAY_LABEL, GUESS_LABEL, in_review
+    guessed = {t for (t,) in con.execute("SELECT DISTINCT track_id FROM cues WHERE hotcue >= 0 AND label IN (?, ?)",
+                                         (GUESS_LABEL, DJAY_LABEL))} | in_review(con)
     out = []
     for tid, n in db.hot_cue_counts(con).items():
         if n < MARKED or tid in guessed:
             continue
         rate, channels = db.audio_format(con, tid)
         bpm, genre, artist = con.execute("SELECT bpm, genre, artist FROM library WHERE id = ?", (tid,)).fetchone()
+        if uncued_genre(genre):
+            continue
         bpm = true_bpm(bpm, genre)
         # Cue positions count samples across all channels (Mixxx 2.5.6).
         cues = sorted(pos / (rate * channels) for _, pos in db.hot_cues(con, tid)) if rate and channels else []

@@ -10,7 +10,7 @@ Needs Mixxx 2.5.6 and [Cratekeeper](https://github.com/druppin/cratekeeper) 0.13
 environment as Cratekeeper:
 
 ```
-pip install "cratekeeper-cue-guess @ git+https://github.com/druppin/cratekeeper-cue-guess@v0.7.1"
+pip install "cratekeeper-cue-guess @ git+https://github.com/druppin/cratekeeper-cue-guess@v0.8.0"
 ```
 
 The next `python -m cratekeeper launch` runs it. The commands below are shown with
@@ -19,8 +19,7 @@ The next `python -m cratekeeper launch` runs it. The commands below are shown wi
 ## Guessed cues, and approving them
 
 1. `uv run python -m cratekeeper_cue_guess.guess` trains the ranker (below) and guesses 4 hot cues
-   for every track with none: 2 drops, each with a cue 8 bars before it, or on tracks it reads as
-   ones you cue at 4 separate points (mostly DnB), 4 drops; on pads 1-4 in time order. It reads a copy of the database and your audio, and writes only
+   for every track with none: 2 drops, each with a cue 8 bars before it, on pads 1-4 in time order. It reads a copy of the database and your audio, and writes only
    `<Cratekeeper state_dir>/cue-guess/guesses.json`. Options: `--model` (see "What it learns from"),
    `--limit N`, `-j N` (default 3), `--db`, and:
    - `--grid beat-this-fit`: guess on the fitted Beat This grid (see "Baseline check"; needs
@@ -32,7 +31,8 @@ The next `python -m cratekeeper launch` runs it. The commands below are shown wi
    - `--crate NAME`: guess only that crate's tracks with no hot cues, whether guessed before or
      not: a file that's now another mix of the song, its old cues cleared (cratesync's `_extended`).
      Those go to their own crate, **Cues: review new mix**, so you can work through them apart;
-     approving one is the same (take it out of that crate).
+     approving one is the same (take it out of that crate). A crate that is a review crate itself
+     (below) keeps its tracks: `--crate "Cue timing: new method"` guesses them where they are.
 2. At the next Cratekeeper launch (Mixxx closed), the mod writes them into Mixxx: hot cues colored
    **blue** (`0x0044FF`) and labelled `guess`, and the track goes into the crate **Cues: review**.
    A track that has any hot cues is never written to, nor is one whose file changed since the
@@ -66,7 +66,12 @@ Cues: review.
 
 (The tracks shown are made up.)
 
-In Cratekeeper's **performance mode** (0.8.0 on), Cues: review is
+**Review crates.** Every crate whose name starts with `Cues:` or `Cue timing:` is a review crate, as
+Cues: review is: blue `guess` cues on a track in one stay unapproved, taking the track out approves
+them, and no track in one is ever training data (under review, kept as examples, or held out to test
+the guesser on). Cues you set yourself in those crates are never touched.
+
+In Cratekeeper's **performance mode** (0.8.0 on), the review crates are
 kept out of Mixxx: reviewing is maintenance work. Switch to maintenance mode to review; the
 dashboard tab still counts the crate's tracks while it's hidden.
 
@@ -74,7 +79,7 @@ dashboard tab still counts the crate's tracks while it's hidden.
    (`cue-guess/written.json`) and never guesses one twice.
 
 Other tools that count tracks with hot cues should skip tracks in Cues: review: their cues
-are guesses until you approve them. The mod claims `Owns(crates={"Cues: review"}, new_cues=True, crate_tracks=True)`
+are guesses until you approve them. The mod claims `Owns(crate_prefixes={"Cues:", "Cue timing:"}, new_cues=True, crate_tracks=True)`
 in Cratekeeper. `new_cues` lets it add hot cues to tracks with none and change cue colors and labels.
 It doesn't claim `tracks` (one mod at most, and cratesync's: 0.5.0 claimed it, and Cratekeeper
 skipped both mods). `crate_tracks` (Cratekeeper 0.13.0, any number of mods) covers what it needs:
@@ -90,12 +95,12 @@ track names. So a new install can guess before you've set any hot cues. `--model
 from" in the dashboard) picks:
 
 - `default`: the shipped rows only. Fastest: no marked tracks to analyse.
-- `build` (the default): the shipped rows plus your marked tracks (4+ hot cues), so the
+- `build` (the default): the shipped rows plus your marked tracks (4+ hot cues; not a track with any
+  cue labelled `djay`, nor blues or swing, which are never guessed either), so the
   guesses lean further toward your style the more tracks you mark.
 - `scratch`: your marked tracks only. Best once you have a few hundred.
 
-The shipped rows teach the author's patterns: a build cue 8 bars before each drop on most tracks,
-4 separate drops on about a fifth (mostly DnB). The guess is one or the other, per track.
+The shipped rows teach the author's patterns: a build cue 8 bars before each drop.
 
 Rows rather than a fitted model: a pickled scikit-learn model only loads in the version that
 made it, and loading a pickle runs code. Fitting from rows takes seconds. To share your own:
@@ -106,6 +111,22 @@ uv run python -m cratekeeper_cue_guess.training --out mine.npz   # default --out
 
 A rows file made with a different feature list is refused; export it again after changing
 `ranker.FEATURES`.
+
+### Checking your marked tracks
+
+Your cues are what it learns from, so a wrong one costs. The audit lists the suspect ones, for checking by hand:
+
+```
+uv run --extra beats --extra dbn python -m cratekeeper_cue_guess.audit           # report only
+uv run --extra beats --extra dbn python -m cratekeeper_cue_guess.audit --write   # and fill the _audit crates (Mixxx closed)
+```
+
+- `_audit: builds not 8 bars`: not 4 cues, or a build cue not 8 bars (at the real tempo) before its drop.
+- `_audit: cues off the beat`: a cue over 0.1 beat off Mixxx's grid.
+- `_audit: grid off`: Mixxx's grid and a grid fitted to Beat This's beats are over 0.1 beat apart on
+  10%+ of beats (only tracks whose Beat This frames are cached, by a `--grid beat-this-fit` run).
+
+Each `--write` refills the crates. On 631 marked tracks (2026-12-15): 26, 19 and 60.
 
 ## Baseline check
 
@@ -188,11 +209,9 @@ gain on beat-this-fit is +1.4 to +3.6 points.
 
 Your cue layouts (972 tracks, 2026-12-14): build, drop / build, drop on 63% of tracks; 4 separate
 cues, all 8+ bars apart, on 21% (53% of DnB, 3% of house), where the 2 build guesses can hardly hit.
-A second classifier reads each track (the ranker's top 4 drops, what happens 8 bars before each,
-length, BPM, DnB tag) and guesses 4 drops instead where it expects them to hit more. It trains on
-ranker scores from folds that didn't see the track. **61%** within a beat on Mixxx's BPM grid (was
-59%), **62%** on beat-this-fit (was 60%): +1.7 points on both (95% range +0.9 to +2.5); DnB 52% -> 58%
-and 54% -> 60%. It guesses 4 drops on 20% of tracks. Choosing the pair of drops from the top 4 by how
+Until 0.8.0 a second classifier read each track and guessed 4 separate drops instead where it expected
+them to hit more (+1.7 points, mostly DnB, 2026-12-14). Removed 2026-12-15: the 4-drop layout was wrong
+too often in review, and every guess is now the same build, drop / build, drop. Choosing the pair of drops from the top 4 by how
 alike they sound didn't help (+0.1).
 Analysis reads each file twice (once for loudness and bass, once for the mel spectrogram).
 
