@@ -256,7 +256,7 @@ def apply_review(ctx, folder: Path | None = None, own_locked: bool = False) -> t
 
 
 class CueGuess:
-    name, version = "cue-guess", "0.8.0"
+    name, version = "cue-guess", "0.8.1"
     # crate_tracks (Cratekeeper 0.13.0): cues and grids of tracks in review crates only; `tracks` is cratesync's
     owns = Owns(crate_prefixes=frozenset(REVIEW_PREFIXES), new_cues=True, crate_tracks=True)
 
