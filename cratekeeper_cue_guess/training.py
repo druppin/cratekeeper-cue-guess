@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cratekeeper_cue_guess import baseline as b, markers, ranker
+from cratekeeper_cue_guess import baseline as b, markers, ranker, state_folder
 from cratekeeper import db, host
 
 DEFAULT = Path(__file__).with_name("default.npz")
@@ -72,7 +72,7 @@ def main(argv=None) -> int:
         sys.exit("That's Mixxx's live database; pass a copy (Cratekeeper's backups are copies)")
     con = db.connect(path)
     try:
-        tracks = markers.marked_tracks(con)
+        tracks = [{**t, "prepared": state_folder() / "prepared"} for t in markers.marked_tracks(con)]
     finally:
         con.close()
     print(f"Database: {path}\nAnalysing {len(tracks)} marked tracks")

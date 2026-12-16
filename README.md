@@ -214,6 +214,9 @@ them to hit more (+1.7 points, mostly DnB, 2026-12-14). Removed 2026-12-15: the 
 too often in review, and every guess is now the same build, drop / build, drop. Choosing the pair of drops from the top 4 by how
 alike they sound didn't help (+0.1).
 Analysis reads each file twice (once for loudness and bass, once for the mel spectrogram).
+`guess` and `training` keep each marked track's analysis in `<state_dir>/cue-guess/prepared` (about 0.1 MB a
+track), redone only when the file, its BPM, cues, markers, genre or grid, or the feature code changes: a
+guess run on 563 marked tracks took 20 minutes to train with an empty cache, 1 minute with a full one.
 
 Tried and not kept (same tracks, averaged over splits):
 - Mixxx's own beatgrid (decoded from the `beats` blob): 94% of cues sit on it against 83% on

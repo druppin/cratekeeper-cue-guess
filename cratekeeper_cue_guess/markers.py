@@ -14,6 +14,8 @@ type 7, `position` -1 with the end in `length` when no start is set, else start 
 end `position + length`. Positions count samples across all channels.
 """
 import argparse
+import hashlib
+import json
 import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -101,7 +103,40 @@ def fit(tracks: list[dict]) -> dict:
     return {name: fit_rows(*training_rows(tracks, name)) for name in ("intro", "outro")}
 
 
+# what prepare's result depends on besides the track: these modules' code, so any feature change recomputes
+_CODE = hashlib.sha1(b"".join(Path(m.__file__).read_bytes() for m in (b, ranker)) + Path(__file__).read_bytes()).hexdigest()[:12]
+_ARRAYS = ("X", "y", "idx", "beats", "cues", "Xall")
+
+
 def prepare(track: dict) -> dict:
+    """_prepare, kept in track["prepared"] (a folder) when given: one file per track, made again when the file,
+    its BPM, cues, intro, outro, genre or grid, or this package's feature code changes. Skips aren't kept."""
+    folder = track.get("prepared")
+    if not folder:
+        return _prepare(track)
+    try:
+        size = Path(track["path"]).stat().st_size
+    except OSError:
+        return _prepare(track)  # gone: _prepare says why
+    key = json.dumps([track["path"], size, track["bpm"], track["cues"], track.get("intro"), track.get("outro"),
+                      track.get("genre"), track.get("grid", "mixxx"), b.LAG, _CODE])
+    saved = Path(folder) / f"{track['id']}-{hashlib.sha1(key.encode()).hexdigest()[:16]}.npz"
+    if saved.is_file():
+        with np.load(saved) as z:
+            return {**{k: z[k] for k in _ARRAYS}, **json.loads(str(z["meta"]))}
+    r = _prepare(track)
+    if "skip" not in r:
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        for old in saved.parent.glob(f"{track['id']}-*.npz"):
+            old.unlink(missing_ok=True)  # this track's stale results
+        tmp = saved.with_suffix(".tmp.npz")
+        np.savez_compressed(tmp, meta=json.dumps({k: v for k, v in r.items() if k not in _ARRAYS}, default=float),
+                            **{k: np.asarray(r[k]) for k in _ARRAYS})
+        tmp.replace(saved)  # whole file or nothing
+    return r
+
+
+def _prepare(track: dict) -> dict:
     """ranker.prepare's drop data plus every beat's features, or {"skip": reason}. Runs in a worker."""
     loaded = b.load(track)
     if isinstance(loaded, dict):

@@ -149,7 +149,7 @@ def main(argv=None) -> int:
     guesses = read_json(folder / "guesses.json", {})
     con = db.connect(path)
     try:
-        marked = [{**t, **setup} for t in markers.marked_tracks(con)] if args.model != "default" else []
+        marked = [{**t, **setup, "prepared": folder / "prepared"} for t in markers.marked_tracks(con)] if args.model != "default" else []
         again = untouched_in_review(con, guesses) if args.redo_review else []
         if args.crate and db.crate_id(con, args.crate) is None:
             sys.exit(f"No crate named {args.crate!r} in {path}")

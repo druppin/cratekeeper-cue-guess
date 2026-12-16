@@ -8,6 +8,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import numpy as np
+
 from cratekeeper_cue_guess import APPROVED_COLOR, GUESS_COLOR, GUESS_LABEL, NEW_MIX_REVIEW, REVIEW_CRATE, CueGuess, guess, markers, training
 from cratekeeper import db, mods
 from cratekeeper.testing import make_db
@@ -367,6 +369,20 @@ class GuessCommand(unittest.TestCase):
         npz = self.tmp / "shipped.npz"
         training.save(npz, training.rows(prepared))
         return mock.patch.object(training, "DEFAULT", npz)
+
+    def test_prepare_cache(self):
+        con = guess.db.connect(self.dbfile)
+        t = {**markers.marked_tracks(con)[0], "prepared": self.tmp / "prepared"}
+        con.close()
+        fresh = markers.prepare(t)
+        with mock.patch.object(markers, "_prepare", side_effect=AssertionError("not cached")):
+            kept = markers.prepare(t)
+        self.assertEqual(sorted(kept), sorted(fresh))
+        for k in fresh:
+            np.testing.assert_array_equal(kept[k], fresh[k]) if k in markers._ARRAYS else self.assertEqual(kept[k], fresh[k])
+        t["cues"] = t["cues"][:-1] + [t["cues"][-1] + 1]  # a moved cue: analysed again, the old file replaced
+        markers.prepare(t)
+        self.assertEqual(len(list((self.tmp / "prepared").glob(f"{t['id']}-*.npz"))), 1)
 
     def test_shipped_rows_alone_and_built_on(self):
         with self.shipped():
