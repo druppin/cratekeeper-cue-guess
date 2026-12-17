@@ -157,6 +157,57 @@ class Mod(unittest.TestCase):
         self.assertEqual((st["in review"], st["approved, not recolored yet"], st["done (left the crate)"]), (0, 1, 1))
         self.assertEqual(st["need analysis in Mixxx first"], 1)  # track 3: no cues, no BPM in the test db
 
+    def test_review_name(self):
+        from cratekeeper_cue_guess import review_name
+        self.assertEqual([review_name(n) for n in (" mine ", "Cues: x", "Cue timing: y")],
+                         ["Cues: mine", "Cues: x", "Cue timing: y"])
+
+    def test_picked_tracks_wherever_they_stand_and_into_their_own_crate(self):
+        for p in self.paths:
+            Path(p).touch()
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE library SET bpm = 120")
+        con.commit()
+        g = lambda: json.loads((self.state / "guesses.json").read_text())
+        con = db.connect(self.db)
+        self.assertEqual(guess.track_states(con, g(), set()), {1: "yours", 2: "guessed", 3: "guessed"})
+        self.run_mod()  # track 2 written, in Cues: review, untouched
+        con = db.connect(self.db)
+        self.assertEqual(guess.track_states(con, g(), {2})[2], "review")
+        picked = {t["id"]: t for t in guess.chosen(con, ["2", self.paths[0], "3", "1"], g(), {2}, "Cues: mine")}
+        self.assertEqual(list(picked), [2, 1, 3])  # once each
+        self.assertEqual(picked[2]["replaces"]["seconds"], [10.0, 20.0, 60.0, 70.0])  # moved where it is
+        self.assertNotIn("crate", picked[2])
+        self.assertEqual((picked[1]["crate"], picked[1].get("waits")), ("Cues: mine", True))
+        self.assertEqual((picked[3]["crate"], "new_mix" in picked[3]), ("Cues: mine", False))
+        with self.assertRaises(SystemExit):
+            guess.chosen(con, ["/nowhere.mp3"], g(), {2})
+        sqlite3.connect(self.db).execute("UPDATE library SET bpm = 0 WHERE id = 3").connection.commit()
+        with self.assertRaises(SystemExit):
+            guess.chosen(db.connect(self.db), ["3"], g(), {2})
+
+        data = g()  # track 1 guessed for a new crate: it waits while your cues are there
+        data["1"].update(seconds=[30.0, 40.0, 80.0, 90.0], crate="Cues: mine")
+        (self.state / "guesses.json").write_text(json.dumps(data))
+        self.run_mod()
+        self.assertEqual((len(self.cues(1)), GUESS_COLOR in {c[4] for c in self.cues(1)}), (4, False))  # yours, untouched
+        con = db.connect(self.db, write=True)
+        con.execute("DELETE FROM cues WHERE track_id = 1 AND hotcue >= 0")  # you clear them
+        con.commit()
+        self.run_mod()
+        con = db.connect(self.db)
+        self.assertEqual(({c[4] for c in self.cues(1)}, list(db.crate_members(con, "Cues: mine"))), ({GUESS_COLOR}, [1]))
+        self.assertEqual(sorted(db.crate_members(con, REVIEW_CRATE)), [2])
+        con = db.connect(self.db, write=True)
+        db.remove_from_crate(con, "Cues: mine", 1)  # approved like any review crate
+        db.remove_from_crate(con, REVIEW_CRATE, 2)
+        con.execute("DELETE FROM cues WHERE track_id = 2 AND hotcue >= 0")  # and 2's cleared after approval
+        con.commit()
+        self.run_mod()
+        self.assertEqual({c[4] for c in self.cues(1)}, {APPROVED_COLOR})
+        again = guess.chosen(db.connect(self.db), ["2"], g(), {1, 2})[0]
+        self.assertEqual((again["crate"], again["new_mix"]), (REVIEW_CRATE, True))  # written before: written again
+
     def test_review_crate_hidden_in_performance_mode_still_counts(self):
         from cratekeeper_cue_guess import status
         self.run_mod()

@@ -10,7 +10,9 @@
 3. You check the cues in Mixxx, fix any that are wrong, and remove the track from REVIEW_CRATE.
    That is the approval. (`guess --crate NAME` guesses a crate's tracks with no hot cues, guessed before
    or not, e.g. a new mix of the song whose old cues were cleared; those go to NEW_MIX_REVIEW instead,
-   approved the same way; and a crate that is a review crate itself keeps its tracks.) Every crate named "Cues: ..." or
+   approved the same way; and a crate that is a review crate itself keeps its tracks. `guess --to NAME` sends a
+   run's guesses to the review crate NAME instead, made at the launch if new; `guess --track` guesses just the
+   tracks named.) Every crate named "Cues: ..." or
    "Cue timing: ..." (REVIEW_PREFIXES) is a review crate: it counts as review everywhere below, and its tracks are
    never training data. At the next launch the mod turns that track's guessed cues
    APPROVED_COLOR and clears their label, so the guess color always means "not checked yet".
@@ -63,6 +65,12 @@ def write_json(path: Path, data) -> None:
 
 def is_review_crate(name: str) -> bool:
     return name.startswith(REVIEW_PREFIXES)
+
+
+def review_name(name: str) -> str:
+    """A review crate's name from what you typed: "mine" -> "Cues: mine"; a "Cues: ..." or "Cue timing: ..." name stays."""
+    name = name.strip()
+    return name if is_review_crate(name) else f"Cues: {name}"
 
 
 def review_crates(con) -> list[str]:
@@ -256,7 +264,7 @@ def apply_review(ctx, folder: Path | None = None, own_locked: bool = False) -> t
 
 
 class CueGuess:
-    name, version = "cue-guess", "0.8.1"
+    name, version = "cue-guess", "0.9.0"
     # crate_tracks (Cratekeeper 0.13.0): cues and grids of tracks in review crates only; `tracks` is cratesync's
     owns = Owns(crate_prefixes=frozenset(REVIEW_PREFIXES), new_cues=True, crate_tracks=True)
 
@@ -284,9 +292,8 @@ class CueGuess:
                 ctx.set_cue_look(cue, APPROVED_COLOR, "")
             for tid, cues in new:
                 ctx.add_hot_cues(tid, cues)
-                g = guesses[str(tid)]  # "crate": guessed with --crate on a review crate, so it stays there
-                if not g.get("crate"):
-                    ctx.add_to_crate(NEW_MIX_REVIEW if g.get("new_mix") else REVIEW_CRATE, tid)
+                g = guesses[str(tid)]  # "crate": the review crate it was guessed for (--to, or --crate on one)
+                ctx.add_to_crate(g.get("crate") or (NEW_MIX_REVIEW if g.get("new_mix") else REVIEW_CRATE), tid)
             for tid, kind, pos in markers:
                 (ctx.set_intro_end if kind == "intro" else ctx.set_outro_start)(tid, pos)
         if not ctx.dry_run:

@@ -10,7 +10,7 @@ Needs Mixxx 2.5.6 and [Cratekeeper](https://github.com/druppin/cratekeeper) 0.13
 environment as Cratekeeper:
 
 ```
-pip install "cratekeeper-cue-guess @ git+https://github.com/druppin/cratekeeper-cue-guess@v0.8.1"
+pip install "cratekeeper-cue-guess @ git+https://github.com/druppin/cratekeeper-cue-guess@v0.9.0"
 ```
 
 The next `python -m cratekeeper launch` runs it. The commands below are shown with
@@ -33,6 +33,16 @@ The next `python -m cratekeeper launch` runs it. The commands below are shown wi
      Those go to their own crate, **Cues: review new mix**, so you can work through them apart;
      approving one is the same (take it out of that crate). A crate that is a review crate itself
      (below) keeps its tracks: `--crate "Cue timing: new method"` guesses them where they are.
+   - `--track ID_OR_PATH` (repeatable): guess just these tracks (a library id or a file path),
+     wherever they stand. One guessed before is guessed again (and written again if you cleared
+     its cues); one in review whose guessed cues you haven't touched has them moved, as
+     `--redo-review` does; one with hot cues of yours is guessed, but the guess waits until you
+     clear them in Mixxx (the mod never touches your cues). One with no BPM, blues or swing, or
+     a missing file is refused, saying why.
+   - `--to NAME`: the review crate this run's guesses go to (default **Cues: review**). A name
+     without `Cues:` or `Cue timing:` gets `Cues: ` in front (`--to "my tests"` is **Cues: my
+     tests**), and a crate that doesn't exist yet is made at the launch. It's a review crate like
+     any other (below): taking a track out approves it.
 2. At the next Cratekeeper launch (Mixxx closed), the mod writes them into Mixxx: hot cues colored
    **blue** (`0x0044FF`) and labelled `guess`, and the track goes into the crate **Cues: review**.
    A track that has any hot cues is never written to, nor is one whose file changed since the
@@ -59,8 +69,11 @@ The next `python -m cratekeeper launch` runs it. The commands below are shown wi
 The Cratekeeper dashboard (`python -m cratekeeper dashboard`) has a **cue-guess** tab: a row of
 counts in the order a track moves through (not guessed, written at the next launch, in review,
 turns orange at the next launch, done); a **Guess cues** panel that runs step 1, with what to
-learn from, an optional batch size, a Stop button and the command's output; and the tracks in
-Cues: review.
+learn from, an optional batch size or **Pick tracks…**, the **Review crate** to put guesses in,
+a Stop button, a progress bar and the command's output; and the tracks in review (every review crate).
+**Pick tracks…** opens a browser laid out like Mixxx's library: your crates on the left, a search
+box (`Ctrl+F`; every word must match artist, title, album or genre), and a sortable table. Tracks
+that can't be guessed are greyed out; picking ones that already have cues or a guess asks first.
 
 ![The cue-guess dashboard tab: counts per stage, the Guess cues panel and the review list](docs/dashboard.png)
 

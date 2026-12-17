@@ -1,6 +1,6 @@
 [project]
 name = "cratekeeper-cue-guess"
-version = "0.8.1"
+version = "0.9.0"
 description = "A Cratekeeper mod that guesses where you'd put hot cues, from the ones you've already set"
 license = "GPL-2.0-or-later"
 license-files = ["LICENSE"]
