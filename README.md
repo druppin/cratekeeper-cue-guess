@@ -5,12 +5,12 @@ hot cues, based on the hot cues you've already set.
 
 Status: **writes guessed hot cues for you to review** (2026-11-14).
 
-Needs Mixxx 2.5.6 and [Cratekeeper](https://github.com/druppin/cratekeeper) 0.13.0, on Linux
+Needs Mixxx 2.5.6 or 2.6.1 and [Cratekeeper](https://github.com/druppin/cratekeeper) 0.13.0, on Linux
 (Cratekeeper's macOS and Windows support is still being tested). Install it into the same
 environment as Cratekeeper:
 
 ```
-pip install "cratekeeper-cue-guess @ git+https://github.com/druppin/cratekeeper-cue-guess@v0.9.1"
+pip install "cratekeeper-cue-guess @ git+https://github.com/druppin/cratekeeper-cue-guess@v0.9.2"
 ```
 
 The next `python -m cratekeeper launch` runs it. The commands below are shown with

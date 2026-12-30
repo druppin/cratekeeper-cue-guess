@@ -10,7 +10,7 @@ from unittest import mock
 
 import numpy as np
 
-from cratekeeper_cue_guess import APPROVED_COLOR, GUESS_COLOR, GUESS_LABEL, NEW_MIX_REVIEW, REVIEW_CRATE, CueGuess, guess, markers, training
+from cratekeeper_cue_guess import APPROVED_COLOR, GUESS_COLOR, GUESS_LABEL, NEW_MIX_REVIEW, REVIEW_CRATE, CueGuess, guess, markers, training, writable
 from cratekeeper import db, mods
 from cratekeeper.testing import make_db
 from test_baseline import BPM, SR, bar, synth
@@ -67,6 +67,16 @@ class Mod(unittest.TestCase):
         self.assertEqual(self.cues(3), [])  # the row points at another file now
         self.assertEqual(list(db.crate_members(db.connect(self.db), REVIEW_CRATE)), [2])
         self.assertEqual(json.loads((self.state / "written.json").read_text()), [2])
+
+    def test_mono_and_stem_files_get_cues_at_the_same_place_as_stereo(self):
+        for channels in (1, 8):  # Mixxx counts 2 samples per frame whatever the file has
+            con = sqlite3.connect(self.db)
+            con.execute("UPDATE library SET channels = ?", (channels,))
+            con.commit()
+            con.close()
+            guesses = json.loads((self.state / "guesses.json").read_text())
+            (_, cues), = writable(db.connect(self.db), guesses, set())
+            self.assertEqual([pos for pos, _, _ in cues], [t * RATE * 2 for t in (10, 20, 60, 70)])
 
     def test_approval_recolors_and_a_cleared_track_is_not_guessed_again(self):
         self.run_mod()

@@ -82,12 +82,11 @@ def marked_tracks(con) -> list[dict]:
     for tid, n in db.hot_cue_counts(con).items():
         if n < MARKED or tid in guessed:
             continue
-        rate, channels = db.audio_format(con, tid)
+        rate, channels = db.audio_format(con, tid)[0], 2  # cues are 2 samples per frame, even in a mono or stem file
         bpm, genre, artist = con.execute("SELECT bpm, genre, artist FROM library WHERE id = ?", (tid,)).fetchone()
         if uncued_genre(genre):
             continue
         bpm = true_bpm(bpm, genre)
-        # Cue positions count samples across all channels (Mixxx 2.5.6).
         cues = sorted(pos / (rate * channels) for _, pos in db.hot_cues(con, tid)) if rate and channels else []
         out.append({"id": tid, "path": db.track_path(con, tid), "bpm": bpm, "cues": cues, "artist": artist, "genre": genre})
     return out

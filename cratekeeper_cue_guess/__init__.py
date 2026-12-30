@@ -92,8 +92,8 @@ def writable(con, guesses: dict, written: set[int]) -> list[tuple[int, list[tupl
         tid = int(key)
         if (tid in written and not g.get("new_mix")) or counts.get(tid, 1) or db.track_path(con, tid) != g["path"]:
             continue  # done before, has cues now (or is gone), or the row points at another file
-        rate, channels = db.audio_format(con, tid)
-        if rate and channels:  # positions count samples across all channels (Mixxx 2.5.6)
+        rate, channels = db.audio_format(con, tid)[0], 2  # cues are 2 samples per frame, even in a mono or stem file
+        if rate and channels:
             out.append((tid, [(s * rate * channels, GUESS_COLOR, GUESS_LABEL) for s in g["seconds"]]))
     return out
 
@@ -107,7 +107,7 @@ def marker_writes(con, guesses: dict, tracks: set[int]) -> list[tuple[int, str, 
         tid = int(key)
         if tid not in tracks or db.track_path(con, tid) != g["path"]:
             continue
-        rate, channels = db.audio_format(con, tid)
+        rate, channels = db.audio_format(con, tid)[0], 2  # cues are 2 samples per frame, even in a mono or stem file
         if not (rate and channels):
             continue
         intro = con.execute("SELECT position, length FROM cues WHERE track_id = ? AND type = 6", (tid,)).fetchall()
@@ -123,7 +123,7 @@ SAME = 0.01  # seconds: guesses.json keeps 4 decimals, so a cue within this of t
 
 
 def _near(con, tid: int, pos: float, seconds: float | None) -> bool:
-    rate, channels = db.audio_format(con, tid)
+    rate, channels = db.audio_format(con, tid)[0], 2  # cues are 2 samples per frame, even in a mono or stem file
     return seconds is not None and bool(rate and channels) and abs(pos - seconds * rate * channels) <= SAME * rate * channels
 
 
@@ -137,7 +137,7 @@ def moves(con, guesses: dict, review: set[int]) -> list[tuple[int, list[tuple[st
         tid, old = int(key), g.get("replaces")
         if not old or tid not in review or db.track_path(con, tid) != g["path"]:
             continue
-        rate, channels = db.audio_format(con, tid)
+        rate, channels = db.audio_format(con, tid)[0], 2  # cues are 2 samples per frame, even in a mono or stem file
         if not (rate and channels):
             continue
         s = rate * channels
@@ -264,7 +264,7 @@ def apply_review(ctx, folder: Path | None = None, own_locked: bool = False) -> t
 
 
 class CueGuess:
-    name, version = "cue-guess", "0.9.1"
+    name, version = "cue-guess", "0.9.2"
     # crate_tracks (Cratekeeper 0.13.0): cues and grids of tracks in review crates only; `tracks` is cratesync's
     owns = Owns(crate_prefixes=frozenset(REVIEW_PREFIXES), new_cues=True, crate_tracks=True)
 

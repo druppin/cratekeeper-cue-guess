@@ -11,7 +11,7 @@ the same per-beat features as the drop ranker.
 Mixxx's rows (worked out from the library, 2026-11-14): intro is
 type 6, starting at `position`, ending at `position + length` (length 0: no end set); outro is
 type 7, `position` -1 with the end in `length` when no start is set, else start `position`,
-end `position + length`. Positions count samples across all channels.
+end `position + length`. Positions are 2 samples per frame.
 """
 import argparse
 import hashlib
@@ -34,7 +34,7 @@ def marked_tracks(con) -> list[dict]:
     """baseline.marked_tracks, plus the intro end and outro start you set (seconds, or None)."""
     out = b.marked_tracks(con)
     for t in out:
-        rate, channels = db.audio_format(con, t["id"])
+        rate, channels = db.audio_format(con, t["id"])[0], 2  # cues are 2 samples per frame, even in a mono or stem file
         s = (rate or 0) * (channels or 0)
         intro = con.execute("SELECT position + length FROM cues WHERE track_id = ? AND type = 6 AND length > 0",
                             (t["id"],)).fetchone()

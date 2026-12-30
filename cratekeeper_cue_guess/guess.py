@@ -77,7 +77,7 @@ def grid_entry(times, bar) -> dict | None:
 def _untouched(con, tid: int, path: str, g: dict | None) -> bool:
     """The track's 4 hot cues are still guess `g` as written (label and place): the mod may move them."""
     from cratekeeper_cue_guess import GUESS_LABEL, SAME
-    rate, channels = db.audio_format(con, tid)
+    rate, channels = db.audio_format(con, tid)[0], 2  # cues are 2 samples per frame, even in a mono or stem file
     if not g or g["path"] != path or not (rate and channels):
         return False
     cues = con.execute("SELECT position, label FROM cues WHERE track_id = ? AND hotcue >= 0 ORDER BY position", (tid,)).fetchall()
@@ -184,7 +184,7 @@ def in_review_without_markers(con, guesses: dict) -> list[dict]:
     out = []
     for tid, path in {t: p for c in review_crates(con) for t, p in db.crate_members(con, c).items()}.items():
         g = guesses.get(str(tid))
-        rate, channels = db.audio_format(con, tid)
+        rate, channels = db.audio_format(con, tid)[0], 2  # cues are 2 samples per frame, even in a mono or stem file
         bpm = b.true_bpm(*con.execute("SELECT bpm, genre FROM library WHERE id = ?", (tid,)).fetchone())
         cues = sorted(pos / (rate * channels) for _, pos in db.hot_cues(con, tid)) if rate and channels else []
         if g and "intro" not in g and g["path"] == path and len(cues) >= 4 and bpm:
